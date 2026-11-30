@@ -8,6 +8,9 @@ describe("usage log error status", () => {
 
   beforeEach(async () => {
     vi.resetModules();
+    // Logs are selected by date, so pin the clock to the day of the newest fixture file.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-24T13:00:00.000Z"));
     home = await mkdtemp(join(tmpdir(), "clawrouter-error-status-"));
     vi.doMock("node:os", async () => {
       const actual = await vi.importActual<typeof import("node:os")>("node:os");
@@ -41,6 +44,7 @@ describe("usage log error status", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     vi.doUnmock("node:os");
     await rm(home, { recursive: true, force: true });
   });
