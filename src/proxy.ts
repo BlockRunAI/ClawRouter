@@ -2011,8 +2011,13 @@ export function estimateBalancePreflightAmount(
   return estimateAmount(modelId, bodyLength, preflightMaxTokens, models);
 }
 
+// Media markup the gateway applies on top of the base media prices below.
+// 1 since 2026-11-30: BlockRun dropped its 5% media markup on Base and Solana
+// (owner decision; blockrun#1188, blockrun-sol#689). It was 1.05.
+const MEDIA_MARGIN = 1;
+
 // Image pricing table (must match server's IMAGE_MODELS in blockrun/src/lib/models.ts)
-// Server applies 5% margin on top of these prices.
+// Server applies MEDIA_MARGIN on top of these prices.
 const IMAGE_PRICING: Record<string, { default: number; sizes?: Record<string, number> }> = {
   "openai/gpt-image-1": {
     default: 0.02,
@@ -2145,7 +2150,7 @@ export const IMAGE_MODEL_ALIASES: Record<string, string> = Object.freeze({
 
 // Video pricing (must match server's VIDEO_MODELS in blockrun/src/lib/models.ts).
 // pricePerSecond is the BASE rate (no margin). estimateVideoCost applies the
-// same 5% margin server-side uses, so values land on blockrun's quote.
+// same MEDIA_MARGIN server-side uses, so values land on blockrun's quote.
 // Seedance is token-priced upstream — base $/sec = tokensPerSec × $/1M tokens.
 // As of blockrun e6dc1f1 (2026-05-22) the videos route defaults Seedance to
 // resolution=720p + generate_audio=true, which doubles the per-second token
@@ -2258,7 +2263,7 @@ export function resolvePhoneTelemetryCost(args: {
 }
 
 /**
- * Estimate the cost of a video generation request (pricePerSecond × duration + 5% margin).
+ * Estimate the cost of a video generation request (pricePerSecond × duration × MEDIA_MARGIN).
  * When hasImageInput=true and the model has a discounted image rate, use that instead.
  */
 function estimateVideoCost(
@@ -2267,23 +2272,23 @@ function estimateVideoCost(
   hasImageInput?: boolean,
 ): number {
   const p = VIDEO_PRICING[model];
-  if (!p) return 0.4 * 1.05; // fallback: ~$0.40/clip + margin
+  if (!p) return 0.4 * MEDIA_MARGIN; // fallback: ~$0.40/clip + margin
   const dur = durationSeconds ?? p.defaultDurationSeconds;
   const rate =
     hasImageInput && p.pricePerSecondImageInput ? p.pricePerSecondImageInput : p.pricePerSecond;
-  return rate * dur * 1.05;
+  return rate * dur * MEDIA_MARGIN;
 }
 
 /**
  * Estimate the cost of an image generation/editing request.
- * Matches server-side calculateImagePrice() including 5% margin.
+ * Matches server-side calculateImagePrice() including MEDIA_MARGIN.
  */
 function estimateImageCost(model: string, size?: string, n: number = 1): number {
   const pricing = IMAGE_PRICING[model];
-  if (!pricing) return 0.04 * n * 1.05; // fallback: assume $0.04/image + margin
+  if (!pricing) return 0.04 * n * MEDIA_MARGIN; // fallback: assume $0.04/image + margin
   const sizePrice = size && pricing.sizes ? pricing.sizes[size] : undefined;
   const pricePerImage = sizePrice ?? pricing.default;
-  return pricePerImage * n * 1.05; // 5% server margin
+  return pricePerImage * n * MEDIA_MARGIN;
 }
 
 /**

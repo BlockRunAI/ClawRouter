@@ -1851,8 +1851,8 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
   // day); superseded by K3.1 Pro + hidden on BlockRun 2026-10-25 but kept routable — it is
   // still served, the `kimi-k3` pin resolves here, and router-core's chains still name it.
   // 2.8T-param open MoE, 1M context, image + text input, returns reasoning_content.
-  // Priced at COGS + BlockRun's 5% margin: users pay ~$3.15/$15.75 per 1M; the fields
-  // here store the raw $3.00/$15.00 COST (server applies margin at billing). ~5x K2.7,
+  // Priced at COGS: users pay $3.00/$15.00 per 1M (BlockRun's 5% platform fee was
+  // removed 2026-11-30); the fields here store that raw COST. ~5x K2.7,
   // so the generic `kimi` alias deliberately stays on K2.7 — address k3 explicitly.
   {
     id: "moonshot/kimi-k3",
@@ -1888,8 +1888,8 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
   },
 
   // Qwen3.7 Max — BlockRun's paid Qwen flagship, served through its
-  // OpenRouter credit pool. The gateway applies its standard 5% margin at
-  // settlement, so keep the catalog rates at the upstream $1.475/$4.425 COGS.
+  // OpenRouter credit pool. The gateway bills the upstream $1.475/$4.425 COGS
+  // (no platform fee since 2026-11-30), so keep the catalog rates there.
   // NOTE: `reasoning: true` also enrolls this id in REASONING_MODEL_IDS
   // (proxy.ts), which raises its per-model timeout from 60s to 180s.
   // `toolCalling: true` is LIVE-VERIFIED (2026-07-20): a real request through

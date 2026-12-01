@@ -1,6 +1,6 @@
 {
   "name": "@blockrun/clawrouter",
-  "version": "0.12.331",
+  "version": "0.12.332",
   "description": "Smart LLM router — save 84% on inference costs. 93 models (8 free). Pay by credit card (API key) or USDC (x402 wallet).",
   "type": "module",
   "main": "dist/index.js",
@@ -116,7 +116,7 @@
     }
   },
   "devDependencies": {
-    "@blockrun/model-catalog": "https://codeload.github.com/BlockRunAI/model-catalog/tar.gz/3d1ed5fb44fdd6b1959b26f5fd8020a58295910d",
+    "@blockrun/model-catalog": "https://codeload.github.com/BlockRunAI/model-catalog/tar.gz/8405f825cbb30c7286e4f14aa9af490cb2518649",
     "@blockrun/router-core": "https://codeload.github.com/BlockRunAI/router-core/tar.gz/92f77ecf38f2608365a71c1ec3e6e4f28777031a",
     "@eslint/js": "^10.0.1",
     "eslint": "^10.2.0",
