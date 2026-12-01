@@ -4,7 +4,7 @@ All notable changes to ClawRouter.
 
 ---
 
-## Unreleased
+## v0.12.333 — December 1, 2026
 
 ### A paid answer's text no longer buys a second answer
 
