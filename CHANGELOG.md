@@ -16,6 +16,8 @@ BlockRun dropped its 5% media markup on Base and Solana on November 30, so the
 image and video cost estimates no longer add 5% (`MEDIA_MARGIN` is 1). The
 balance check and `maxCostPerRun` now estimate media at what it really costs.
 
+---
+
 ## v0.12.331 — December 1, 2026
 
 ### Gemini 4 Argon and Carbon priced at $4/$20
