@@ -1056,83 +1056,109 @@ function hasKnownLoopSignature(text: string): boolean {
 /**
  * Detect degraded 200-response payloads that should trigger model fallback.
  * Returns a short reason when fallback should happen, otherwise undefined.
+ *
+ * `paid` says whether this attempt was charged. A 200 from the gateway is a
+ * settled payment, and a fallback signs a new one for the same request, so on
+ * a paid attempt only the response's SHAPE may cause a fallback (an `error`
+ * envelope, no choices, an empty turn) — never its WORDS. The assistant's text
+ * is whatever the model was led to write, and a model reading a web page or a
+ * tool result can be led to write "please try again in a moment" or a block
+ * of repeated lines; matching on that let page content buy up to
+ * MAX_FALLBACK_ATTEMPTS answers for one request. A paid placeholder reaches
+ * the caller as it is, which costs one answer, the same as any other. The
+ * gateway is where an upstream failure dressed as an answer should be refused
+ * before it settles (blockrun `isUpstreamErrorText`). A free attempt costs
+ * nothing to repeat, so its text is still read.
  */
-export function detectDegradedSuccessResponse(body: string): string | undefined {
+export function detectDegradedSuccessResponse(
+  body: string,
+  { paid }: { paid: boolean },
+): string | undefined {
   const trimmed = body.trim();
   if (!trimmed) return undefined;
 
-  // Plain-text placeholder response.
-  if (DEGRADED_RESPONSE_PATTERNS.some((pattern) => pattern.test(trimmed))) {
-    return "degraded response: overloaded placeholder";
-  }
-
-  // Plain-text looping garbage response.
-  if (hasKnownLoopSignature(trimmed)) {
-    return "degraded response: repetitive loop output";
-  }
-
+  let parsed: Record<string, unknown> | undefined;
   try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-
-    // Some providers return JSON error payloads with HTTP 200.
-    const errorField = parsed.error;
-    let errorText = "";
-    if (typeof errorField === "string") {
-      errorText = errorField;
-    } else if (errorField && typeof errorField === "object") {
-      const errObj = errorField as Record<string, unknown>;
-      errorText = [
-        typeof errObj.message === "string" ? errObj.message : "",
-        typeof errObj.type === "string" ? errObj.type : "",
-        typeof errObj.code === "string" ? errObj.code : "",
-      ]
-        .filter(Boolean)
-        .join(" ");
-    }
-    if (errorText && PROVIDER_ERROR_PATTERNS.some((pattern) => pattern.test(errorText))) {
-      return `degraded response: ${errorText.slice(0, 120)}`;
-    }
-
-    // Detect empty-turn responses: model returned 200 but no content and no tool calls.
-    // Happens when models like gemini-3.1-flash-lite receive complex agentic requests
-    // (e.g. Roo Code tool schemas) and produce zero output instead of refusing.
-    const choices = parsed.choices;
-    // A 200 whose `choices` array is EMPTY carries no answer at all. Distinct
-    // from the empty-turn case below (which has a choice whose content is
-    // blank), and previously passed straight through to the caller as a
-    // success. Seen when a relay reports upstream congestion in the envelope
-    // rather than the body — the shape blockrun #448 hit on
-    // nemotron-3-ultra-550b at ~3 in 15 calls. Guarded on the key being present
-    // so a non-chat response (images, audio, embeddings) is untouched.
-    if (Array.isArray(choices) && choices.length === 0) {
-      return "degraded response: no choices returned";
-    }
-    if (Array.isArray(choices) && choices.length > 0) {
-      const choice = choices[0] as Record<string, unknown>;
-      const msg = (choice.message ?? choice.delta) as Record<string, unknown> | undefined;
-      if (msg) {
-        const content = msg.content;
-        const toolCalls = msg.tool_calls;
-        const hasContent = typeof content === "string" && content.trim().length > 0;
-        const hasToolCalls = Array.isArray(toolCalls) && toolCalls.length > 0;
-        const finishReason = choice.finish_reason as string | null | undefined;
-        if (!hasContent && !hasToolCalls && finishReason === "stop") {
-          return "degraded response: empty turn (no content or tool calls)";
-        }
-      }
-    }
-
-    // Successful wrapper with bad assistant content.
-    const assistantContent = extractAssistantContent(parsed);
-    if (!assistantContent) return undefined;
-    if (DEGRADED_RESPONSE_PATTERNS.some((pattern) => pattern.test(assistantContent))) {
-      return "degraded response: overloaded assistant content";
-    }
-    if (hasKnownLoopSignature(assistantContent)) {
-      return "degraded response: repetitive assistant loop";
+    const value: unknown = JSON.parse(trimmed);
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      parsed = value as Record<string, unknown>;
     }
   } catch {
-    // Not JSON - handled by plaintext checks above.
+    // Not JSON: only the text checks below can apply.
+  }
+
+  if (!parsed) {
+    // A body that is not a JSON object has no shape to read, only text.
+    if (paid) return undefined;
+    if (DEGRADED_RESPONSE_PATTERNS.some((pattern) => pattern.test(trimmed))) {
+      return "degraded response: overloaded placeholder";
+    }
+    if (hasKnownLoopSignature(trimmed)) {
+      return "degraded response: repetitive loop output";
+    }
+    return undefined;
+  }
+
+  // Some providers return JSON error payloads with HTTP 200. The envelope's
+  // `error` field is written by the relay, not the model.
+  const errorField = parsed.error;
+  let errorText = "";
+  if (typeof errorField === "string") {
+    errorText = errorField;
+  } else if (errorField && typeof errorField === "object") {
+    const errObj = errorField as Record<string, unknown>;
+    errorText = [
+      typeof errObj.message === "string" ? errObj.message : "",
+      typeof errObj.type === "string" ? errObj.type : "",
+      typeof errObj.code === "string" ? errObj.code : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+  if (errorText && PROVIDER_ERROR_PATTERNS.some((pattern) => pattern.test(errorText))) {
+    return `degraded response: ${errorText.slice(0, 120)}`;
+  }
+
+  // Detect empty-turn responses: model returned 200 but no content and no tool calls.
+  // Happens when models like gemini-3.1-flash-lite receive complex agentic requests
+  // (e.g. Roo Code tool schemas) and produce zero output instead of refusing.
+  const choices = parsed.choices;
+  // A 200 whose `choices` array is EMPTY carries no answer at all. Distinct
+  // from the empty-turn case below (which has a choice whose content is
+  // blank), and previously passed straight through to the caller as a
+  // success. Seen when a relay reports upstream congestion in the envelope
+  // rather than the body — the shape blockrun #448 hit on
+  // nemotron-3-ultra-550b at ~3 in 15 calls. Guarded on the key being present
+  // so a non-chat response (images, audio, embeddings) is untouched.
+  if (Array.isArray(choices) && choices.length === 0) {
+    return "degraded response: no choices returned";
+  }
+  if (Array.isArray(choices) && choices.length > 0) {
+    const choice = choices[0] as Record<string, unknown>;
+    const msg = (choice.message ?? choice.delta) as Record<string, unknown> | undefined;
+    if (msg) {
+      const content = msg.content;
+      const toolCalls = msg.tool_calls;
+      const hasContent = typeof content === "string" && content.trim().length > 0;
+      const hasToolCalls = Array.isArray(toolCalls) && toolCalls.length > 0;
+      const finishReason = choice.finish_reason as string | null | undefined;
+      if (!hasContent && !hasToolCalls && finishReason === "stop") {
+        return "degraded response: empty turn (no content or tool calls)";
+      }
+    }
+  }
+
+  // Everything below reads the assistant's words: free attempts only.
+  if (paid) return undefined;
+
+  // Successful wrapper with bad assistant content.
+  const assistantContent = extractAssistantContent(parsed);
+  if (!assistantContent) return undefined;
+  if (DEGRADED_RESPONSE_PATTERNS.some((pattern) => pattern.test(assistantContent))) {
+    return "degraded response: overloaded assistant content";
+  }
+  if (hasKnownLoopSignature(assistantContent)) {
+    return "degraded response: repetitive assistant loop";
   }
 
   return undefined;
@@ -5164,6 +5190,9 @@ async function tryModelRequest(
   payFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
   balanceMonitor: AnyBalanceMonitor,
   signal: AbortSignal,
+  // Whether this attempt is charged: decides whether the answer's text may
+  // trigger a fallback (see detectDegradedSuccessResponse).
+  paid: boolean,
   catalogReasoning = false,
 ): Promise<ModelRequestResult> {
   // Update model in body and normalize messages
@@ -5250,7 +5279,7 @@ async function tryModelRequest(
           ERROR_BODY_READ_TIMEOUT_MS,
         );
         const responseBody = Buffer.concat(clonedChunks).toString();
-        const degradedReason = detectDegradedSuccessResponse(responseBody);
+        const degradedReason = detectDegradedSuccessResponse(responseBody, { paid });
         if (degradedReason) {
           return {
             success: false,
@@ -7429,6 +7458,7 @@ async function proxyRequest(
         payFetch,
         balanceMonitor,
         combinedSignal,
+        !catalog.freeIds.has(tryModel),
         modelsById.get(tryModel)?.reasoning,
       );
       clearTimeout(modelTimeoutId);
@@ -7477,7 +7507,10 @@ async function proxyRequest(
         const bodyChunks = await readBodyWithTimeout(result.response.body);
         const bodyBuf = Buffer.concat(bodyChunks);
 
-        if (isDegenerateCompletion(bodyBuf) && !isLastAttempt) {
+        // Free attempts only, for the reason detectDegradedSuccessResponse
+        // gives: if the model is not free this 200 was paid for, and a model
+        // can be led to end its answer on a run of one character.
+        if (catalog.freeIds.has(tryModel) && isDegenerateCompletion(bodyBuf) && !isLastAttempt) {
           console.warn(
             `[ClawRouter] ⚠️  Degenerate output from ${tryModel} (finish_reason=length + repetition loop) — retrying with next fallback`,
           );
@@ -7593,6 +7626,7 @@ async function proxyRequest(
             payFetch,
             balanceMonitor,
             retrySignal,
+            !catalog.freeIds.has(tryModel),
             modelsById.get(tryModel)?.reasoning,
           );
           clearTimeout(retryTimeoutId);
@@ -7688,6 +7722,7 @@ async function proxyRequest(
                 payFetch,
                 balanceMonitor,
                 retrySignal,
+                !catalog.freeIds.has(tryModel),
                 modelsById.get(tryModel)?.reasoning,
               );
               clearTimeout(retryTimeoutId);

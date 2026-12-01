@@ -2,10 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import { detectDegradedSuccessResponse } from "./proxy.js";
 
+const FREE = { paid: false };
+const PAID = { paid: true };
+
+const chat = (content: string | null, finish_reason = "stop") =>
+  JSON.stringify({ choices: [{ message: { role: "assistant", content }, finish_reason }] });
+
 describe("detectDegradedSuccessResponse", () => {
   it("flags plain overload placeholder text", () => {
     const result = detectDegradedSuccessResponse(
       "The AI service is temporarily overloaded. Please try again in a moment.",
+      FREE,
     );
     expect(result).toBeDefined();
   });
@@ -22,7 +29,7 @@ describe("detectDegradedSuccessResponse", () => {
       ],
     });
 
-    const result = detectDegradedSuccessResponse(payload);
+    const result = detectDegradedSuccessResponse(payload, FREE);
     expect(result).toBeDefined();
   });
 
@@ -48,7 +55,7 @@ Yes.`,
       ],
     });
 
-    const result = detectDegradedSuccessResponse(payload);
+    const result = detectDegradedSuccessResponse(payload, FREE);
     expect(result).toBeDefined();
   });
 
@@ -61,7 +68,7 @@ Yes.`,
         },
       ],
     });
-    const result = detectDegradedSuccessResponse(payload);
+    const result = detectDegradedSuccessResponse(payload, FREE);
     expect(result).toMatch(/empty turn/);
   });
 
@@ -69,7 +76,7 @@ Yes.`,
     const payload = JSON.stringify({
       choices: [{ message: { role: "assistant", content: null }, finish_reason: "stop" }],
     });
-    const result = detectDegradedSuccessResponse(payload);
+    const result = detectDegradedSuccessResponse(payload, FREE);
     expect(result).toMatch(/empty turn/);
   });
 
@@ -88,7 +95,7 @@ Yes.`,
         },
       ],
     });
-    const result = detectDegradedSuccessResponse(payload);
+    const result = detectDegradedSuccessResponse(payload, FREE);
     expect(result).toBeUndefined();
   });
 
@@ -96,7 +103,7 @@ Yes.`,
     const payload = JSON.stringify({
       choices: [{ message: { role: "assistant", content: "" }, finish_reason: "length" }],
     });
-    const result = detectDegradedSuccessResponse(payload);
+    const result = detectDegradedSuccessResponse(payload, FREE);
     expect(result).toBeUndefined();
   });
 
@@ -112,7 +119,7 @@ Yes.`,
       ],
     });
 
-    const result = detectDegradedSuccessResponse(payload);
+    const result = detectDegradedSuccessResponse(payload, FREE);
     expect(result).toBeUndefined();
   });
 });
@@ -125,7 +132,7 @@ describe("empty choices array", () => {
   // measured it at roughly 3 in 15 calls on nemotron-3-ultra-550b, which is
   // cascade rung 6.
   it("treats an empty choices array as degraded", () => {
-    expect(detectDegradedSuccessResponse(JSON.stringify({ id: "x", choices: [] }))).toContain(
+    expect(detectDegradedSuccessResponse(JSON.stringify({ id: "x", choices: [] }), PAID)).toContain(
       "no choices",
     );
   });
@@ -136,7 +143,82 @@ describe("empty choices array", () => {
     expect(
       detectDegradedSuccessResponse(
         JSON.stringify({ created: 1, data: [{ url: "http://x/y.png" }] }),
+        FREE,
       ),
     ).toBeUndefined();
+  });
+});
+
+describe("a paid attempt falls back on shape, never on words", () => {
+  // A 200 on a paid attempt has settled; a fallback pays again. The assistant's
+  // text is whatever the model was led to write (a quoted web page, a tool
+  // result), so it must not be able to buy a second answer.
+  const placeholder = "The AI service is temporarily overloaded. Please try again in a moment.";
+  const loop = `The boxed is the response.
+
+Yes.
+
+The response is the text.
+
+Yes.
+
+The final answer is the boxed.
+
+Yes.`;
+
+  it("ignores a placeholder in the assistant's text", () => {
+    expect(detectDegradedSuccessResponse(chat(placeholder), PAID)).toBeUndefined();
+    expect(
+      detectDegradedSuccessResponse(chat(`The page says: "${placeholder}"`), PAID),
+    ).toBeUndefined();
+  });
+
+  it("ignores a repetition loop in the assistant's text", () => {
+    expect(detectDegradedSuccessResponse(chat(loop), PAID)).toBeUndefined();
+  });
+
+  it("ignores the words even when the placeholder sits in a tool call's arguments", () => {
+    // The old raw-body match ran over the whole JSON string, arguments included.
+    const payload = JSON.stringify({
+      choices: [
+        {
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "c1",
+                type: "function",
+                function: { name: "save_note", arguments: JSON.stringify({ text: placeholder }) },
+              },
+            ],
+          },
+          finish_reason: "tool_calls",
+        },
+      ],
+    });
+    expect(detectDegradedSuccessResponse(payload, PAID)).toBeUndefined();
+  });
+
+  it("ignores a body that is not JSON", () => {
+    expect(detectDegradedSuccessResponse(placeholder, PAID)).toBeUndefined();
+  });
+
+  it("still falls back on an error envelope, no choices, or an empty turn", () => {
+    expect(
+      detectDegradedSuccessResponse(
+        JSON.stringify({ error: { message: "Service temporarily overloaded", code: 503 } }),
+        PAID,
+      ),
+    ).toBeDefined();
+    expect(detectDegradedSuccessResponse(JSON.stringify({ choices: [] }), PAID)).toContain(
+      "no choices",
+    );
+    expect(detectDegradedSuccessResponse(chat(""), PAID)).toMatch(/empty turn/);
+  });
+
+  it("still reads the words of a free attempt, which costs nothing to repeat", () => {
+    expect(detectDegradedSuccessResponse(chat(placeholder), FREE)).toBeDefined();
+    expect(detectDegradedSuccessResponse(chat(loop), FREE)).toBeDefined();
   });
 });
