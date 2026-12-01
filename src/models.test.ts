@@ -806,4 +806,14 @@ describe("router-core 92f77ec funded re-probe: tool flags agree", () => {
       BLOCKRUN_MODELS.find((x) => x.id === "poolside/laguna-s-2.1")?.toolCalling,
     ).toBeUndefined();
   });
+
+  it("keeps deepseek/deepseek-v4-flash-vision-exp off tool turns, as router-core does", () => {
+    // #688: router-core's live function-calling probe marks this SKU
+    // supportsTools: false; the local flag must not contradict it.
+    const id = "deepseek/deepseek-v4-flash-vision-exp";
+    expect(DEFAULT_MODEL_CAPABILITIES[id]?.supportsTools).toBe(false);
+    const m = BLOCKRUN_MODELS.find((x) => x.id === id);
+    expect(m?.toolCalling).toBeUndefined();
+    expect(m?.vision).toBe(true);
+  });
 });

@@ -2734,7 +2734,10 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     maxOutput: 65536,
     reasoning: true,
     vision: true,
-    toolCalling: true,
+    // No structured tool_calls probe is on record for this SKU, and
+    // router-core's live function-calling probe (capability sync 2026-11-28)
+    // marks it supportsTools: false. Leaving toolCalling unset keeps the
+    // proxy's tool filter in agreement with the ./router export (#688).
   },
   {
     // NOT a cheaper mimo-v2.5-pro — a different, natively multimodal SKU. The
