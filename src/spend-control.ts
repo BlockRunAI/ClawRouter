@@ -39,8 +39,21 @@ export type PolicyList = "allowedPayees" | "blockedPayees" | "allowedNetworks" |
 
 /** Base mainnet, as carried on x402 `selectedRequirements.network`. */
 export const CAIP2_BASE = "eip155:8453";
-/** Solana mainnet genesis, as carried on x402 `selectedRequirements.network`. */
-export const CAIP2_SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+/**
+ * Solana mainnet, as carried on x402 `selectedRequirements.network`: the
+ * 32-character genesis prefix, which is what @x402/svm and all three BlockRun
+ * gateways send. This constant used to be the full genesis hash, which no live
+ * quote carries — so allowlisting Solana refused every Solana payment, and the
+ * id that would have matched was rejected by `/policy`.
+ */
+export const CAIP2_SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+/** The full-genesis spelling of the same network, still accepted on input. */
+export const CAIP2_SOLANA_MAINNET_FULL = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+
+/** One spelling per network: maps the full Solana genesis id to the short one. */
+export function normalizeNetwork(value: string): string {
+  return value === CAIP2_SOLANA_MAINNET_FULL ? CAIP2_SOLANA_MAINNET : value;
+}
 /** Circle's Arc mainnet, as carried on x402 `selectedRequirements.network`. */
 export { CAIP2_ARC };
 
@@ -80,6 +93,7 @@ function isAddressList(list: PolicyList): boolean {
 
 /** Normalize a policy list's entries for storage and comparison. */
 function normalizePolicyValues(list: PolicyList, values: readonly string[]): string[] {
+  if (list === "allowedNetworks") return values.map(normalizeNetwork);
   return isAddressList(list) ? values.map(normalizePayee) : [...values];
 }
 
@@ -128,7 +142,7 @@ export interface SpendLimits {
   blockedPayees?: string[];
   /**
    * CAIP-2 identifiers matching x402 `selectedRequirements.network`
-   * (e.g. `eip155:8453`, `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d`).
+   * (e.g. `eip155:8453`, `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`).
    * Nicknames such as `base` or `solana` do not match and fail closed.
    */
   allowedNetworks?: string[];
@@ -609,7 +623,7 @@ export class SpendControl {
           reason: "Network policy is configured but no network was provided to check()",
         };
       }
-      if (!this.limits.allowedNetworks.includes(counterparty.network)) {
+      if (!this.limits.allowedNetworks.includes(normalizeNetwork(counterparty.network))) {
         return {
           allowed: false,
           blockedByPolicy: "allowedNetworks",

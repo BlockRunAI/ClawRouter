@@ -103,6 +103,17 @@ describe("runPolicyCommand (in-memory store)", () => {
     expect(openControl().getLimits().blockedPayees).toEqual([payee.toLowerCase(), other]);
   });
 
+  it("accepts the full Solana genesis id and stores the spelling quotes carry", () => {
+    const { run, openControl } = memory();
+    const full = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+    expect(run(["set", "allowedNetworks", full]).isError).toBeFalsy();
+    expect(openControl().getLimits().allowedNetworks).toEqual([CAIP2_SOLANA_MAINNET]);
+    // Removing by either spelling finds it.
+    run(["add", "allowedNetworks", CAIP2_BASE]);
+    expect(run(["remove", "allowedNetworks", full]).isError).toBeFalsy();
+    expect(openControl().getLimits().allowedNetworks).toEqual([CAIP2_BASE]);
+  });
+
   it("refuses to remove the last allow-list entry, because that would turn the guard off", () => {
     const { run, openControl } = memory();
     run(["set", "allowedNetworks", CAIP2_BASE, CAIP2_SOLANA_MAINNET]);

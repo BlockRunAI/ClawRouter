@@ -11,6 +11,7 @@ import { base } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { wrapFetchWithPayment, x402Client } from "@x402/fetch";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { registerPaymentTermsPolicy, type PolicyClient } from "./payment-terms.js";
 import { toClientEvmSigner } from "@x402/evm";
 import { existsSync, readFileSync } from "node:fs";
 import {
@@ -532,6 +533,8 @@ export function createDoctorX402Client(opts: {
   const evmSigner = toClientEvmSigner(account, publicClient);
   // Same as the proxy: ClawRouter enforces its own limits, not the SDK's $1 default.
   const x402 = new x402Client().setSpendControls(false);
+  // Same as the proxy: only USDC on Base, Arc or Solana is ever signed.
+  registerPaymentTermsPolicy(x402 as unknown as PolicyClient);
   registerSpendPolicyHook(x402, opts.spendControl ?? getSharedSpendControl());
   registerExactEvmScheme(x402, { signer: evmSigner });
   return x402;

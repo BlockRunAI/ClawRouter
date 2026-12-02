@@ -4,6 +4,47 @@ All notable changes to ClawRouter.
 
 ---
 
+## Unreleased
+
+### ClawRouter only signs USDC on Base, Arc or Solana, and only polls its gateway
+
+x402 lets the server name the chain, token and payee of every payment, and
+ClawRouter signed whatever a 402 named. It now signs only USDC on the three
+chains BlockRun settles on. The rule filters the 402's offers before one is
+picked, so a 402 that also lists a foreign token still pays in USDC, and one
+that offers nothing else is refused with `payment_terms_refused` before
+anything is signed. The Solana batch payer gets the same rule. Operators who
+want the payee pinned as well keep using `allowedPayees`; it is not pinned by
+default because BlockRun settles to several treasuries and adds them
+server-side.
+
+Async image, video and image-edit jobs signed a fresh payment on every poll of
+whatever `poll_url` the job returned, on any host. A poll URL must now be on
+the gateway's own origin; one that is not is refused before any request. The
+API-key rail had the same gap with the account's bearer key, and is fixed the
+same way.
+
+The same rule covers HTTP redirects: `fetch` followed a 3xx to any host and
+kept the signed payment header. Wallet-rail requests now follow redirects
+only on the origin they were sent to (the gateway's own trailing-slash 308
+still works); a cross-origin redirect is refused with `redirect_refused`, and
+the request stops there instead of falling back to another paid model. On
+Base and Arc the payment must also be an EIP-3009 authorization: a `permit2`
+offer, which can have an unlimited USDC approval signed, is refused.
+
+Reported in an outside threat model (source review).
+
+### `allowedNetworks` with Solana no longer blocks every Solana payment
+
+`CAIP2_SOLANA_MAINNET` was the full genesis hash, but the gateways and
+`@x402/svm` carry the 32-character prefix (`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`).
+An operator who allowlisted Solana had every Solana payment refused, and
+`/policy` rejected the id that would have matched. The constant is now the
+short form, both spellings are accepted, and stored policies are read as the
+short form.
+
+---
+
 ## v0.12.333 — December 1, 2026
 
 ### A paid answer's text no longer buys a second answer

@@ -52,6 +52,15 @@ import { base } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { x402Client } from "@x402/fetch";
 import { createPayFetchWithPreAuth, type SolanaBatchRoute } from "./payment-preauth.js";
+import {
+  assertGatewayPollUrl,
+  PaymentTermsError,
+  RedirectOriginError,
+  registerPaymentTermsHook,
+  registerPaymentTermsPolicy,
+  type BeforeHookClient,
+  type PolicyClient,
+} from "./payment-terms.js";
 
 /** The Solana RPC the batch payer reads chain state from when none is configured. */
 const SOLANA_PUBLIC_RPC = "https://api.mainnet-beta.solana.com";
@@ -3274,6 +3283,9 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
   // cap) and BlockRun prices long-context and reasoning calls above $1, so the
   // SDK's are switched off to keep the pre-2.28 behavior exactly.
   const x402 = authMode === "wallet" ? new x402Client().setSpendControls(false) : undefined;
+  // Only USDC on Base, Arc or Solana is ever signed, whatever the 402 names
+  // (payment-terms.ts). A policy, so it filters the offers before one is picked.
+  if (x402) registerPaymentTermsPolicy(x402 as unknown as PolicyClient);
   // The strict `maxCostPerRun` cap, enforced where the money is: before every
   // payment is created, against the quoted amount. Admission alone cannot hold
   // the cap — a retry or fallback inside one request signs again (ET-20261010).
@@ -3417,6 +3429,9 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
       settings: solanaBatchSettings,
       configureClient: (client) => {
         const hooks = client as unknown as PaymentHookClient;
+        // Same payment-terms rule as the exact client; this client takes no
+        // policies, so it refuses in a before-hook instead.
+        registerPaymentTermsHook(client as unknown as BeforeHookClient);
         // The payer signs again within one pay() only after the gateway proved
         // the previous attempt was not charged (a 429). Void those signatures
         // before the cap checks the next one, or an unpaid attempt would crowd
@@ -4049,9 +4064,12 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           // blocking POST. Mirrors the video polling loop below.
           if (result.poll_url && result.id && !result.data?.length) {
             const apiOrigin = new URL(apiBase).origin;
-            const pollUrl = result.poll_url.startsWith("http")
-              ? result.poll_url
-              : `${apiOrigin}${result.poll_url}`;
+            const pollUrl = assertGatewayPollUrl(
+              result.poll_url.startsWith("http")
+                ? result.poll_url
+                : `${apiOrigin}${result.poll_url}`,
+              apiBase,
+            );
             console.log(
               `[ClawRouter] Image job submitted (id=${result.id}), polling upstream — typical 30–120s...`,
             );
@@ -4542,9 +4560,12 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           let finalResult: typeof submitResult = submitResult;
           if (submitResult.poll_url && submitResult.id) {
             const apiOrigin = new URL(apiBase).origin;
-            const pollUrl = submitResult.poll_url.startsWith("http")
-              ? submitResult.poll_url
-              : `${apiOrigin}${submitResult.poll_url}`;
+            const pollUrl = assertGatewayPollUrl(
+              submitResult.poll_url.startsWith("http")
+                ? submitResult.poll_url
+                : `${apiOrigin}${submitResult.poll_url}`,
+              apiBase,
+            );
             console.log(
               `[ClawRouter] Video job submitted (id=${submitResult.id}), polling upstream — typical 60–180s...`,
             );
@@ -5328,6 +5349,25 @@ async function tryModelRequest(
         errorCategory: "payment_error",
       };
     }
+    if (err instanceof PaymentTermsError || err instanceof RedirectOriginError) {
+      // The 402 asked for a token or chain ClawRouter never pays, or the
+      // gateway redirected a request to another host. Every model goes through
+      // the same gateway, so the next one would get the same answer, and after
+      // a redirect a payment may already have been sent: stop here.
+      return {
+        success: false,
+        errorBody: JSON.stringify({
+          error: {
+            message: errorMsg,
+            type: "payment_terms_refused",
+            code: err instanceof RedirectOriginError ? "redirect_refused" : "payment_terms_refused",
+          },
+        }),
+        errorStatus: 502,
+        isProviderError: false,
+        errorCategory: "payment_error",
+      };
+    }
     if (err instanceof SpendPolicyError) {
       // A local refusal, not an upstream fault. Retrying it walks every paid
       // model in the chain (a wasted 402 round trip each) and then lands on a
@@ -5812,9 +5852,12 @@ async function proxyRequest(
             !imageResult.data?.length
           ) {
             const apiOrigin = new URL(apiBase).origin;
-            const pollUrl = imageResult.poll_url.startsWith("http")
-              ? imageResult.poll_url
-              : `${apiOrigin}${imageResult.poll_url}`;
+            const pollUrl = assertGatewayPollUrl(
+              imageResult.poll_url.startsWith("http")
+                ? imageResult.poll_url
+                : `${apiOrigin}${imageResult.poll_url}`,
+              apiBase,
+            );
             console.log(
               `[ClawRouter] /imagegen job submitted (id=${imageResult.id}), polling upstream — typical 30–120s...`,
             );
