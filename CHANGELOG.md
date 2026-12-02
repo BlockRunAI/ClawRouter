@@ -4,6 +4,20 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.336 — December 2, 2026
+
+### @blockrun/llm 4.6.2
+
+ClawRouter now bundles `@blockrun/llm` 4.6.2. Its EVM and Solana signers,
+which ClawRouter uses for the Polymarket fund flow and the Solana batch payer,
+now refuse a 402 amount that is not a plain decimal string (an array, hex,
+padded or exponent form) before anything is signed. `BigInt()` alone read
+`["5000000"]` as five dollars, so a caller whose own price check could not
+parse such an amount, and skipped it, still had it signed. `@x402/*` still
+resolves to one 2.31.0 copy.
+
+---
+
 ## v0.12.335 — December 2, 2026
 
 ### @blockrun/llm 4.6.1
