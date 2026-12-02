@@ -25,6 +25,9 @@ describe("formatRecentLogs day window", () => {
 
   beforeEach(async () => {
     vi.resetModules();
+    // Logs are selected by date, so pin the clock to the day of the newest fixture file.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-08-29T13:00:00.000Z"));
     home = await mkdtemp(join(tmpdir(), "clawrouter-logs-window-"));
     vi.doMock("node:os", async () => {
       const actual = await vi.importActual<typeof import("node:os")>("node:os");
@@ -39,6 +42,7 @@ describe("formatRecentLogs day window", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     vi.doUnmock("node:os");
     await rm(home, { recursive: true, force: true });
   });
@@ -100,6 +104,9 @@ describe("getStats day window", () => {
 
   beforeEach(async () => {
     vi.resetModules();
+    // Logs are selected by date, so pin the clock to the day of the newest fixture file.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-08-29T13:00:00.000Z"));
     home = await mkdtemp(join(tmpdir(), "clawrouter-stats-window-"));
     vi.doMock("node:os", async () => {
       const actual = await vi.importActual<typeof import("node:os")>("node:os");
@@ -114,6 +121,7 @@ describe("getStats day window", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     vi.doUnmock("node:os");
     await rm(home, { recursive: true, force: true });
   });

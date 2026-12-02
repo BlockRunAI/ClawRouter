@@ -101,12 +101,22 @@ async function parseLogFile(filePath: string): Promise<UsageEntry[]> {
 
 /**
  * Get list of available log files sorted by date (newest first).
+ *
+ * The logger writes one file per UTC day and only on days that had a request,
+ * so the newest N files are not the last N days. `windowDays` drops files dated
+ * before the start of that window (a file dated within the last `windowDays`
+ * times 24 hours stays), and the caller then keeps at most `windowDays` of them.
  */
-async function getLogFiles(): Promise<string[]> {
+async function getLogFiles(windowDays?: number, now: number = Date.now()): Promise<string[]> {
   try {
     const files = await readdir(LOG_DIR);
+    const cutoff =
+      windowDays === undefined
+        ? undefined
+        : new Date(now - windowDays * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     return files
       .filter((f) => f.startsWith("usage-") && f.endsWith(".jsonl"))
+      .filter((f) => cutoff === undefined || f.slice("usage-".length, -".jsonl".length) >= cutoff)
       .sort()
       .reverse();
   } catch {
@@ -161,7 +171,7 @@ export async function getStats(days: number = 7): Promise<AggregatedStats> {
   // reads as zero, while the period rendered "last -1 days". Same guard as
   // formatRecentLogs and resolveStatsDays: an unusable window is the default.
   const window = Number.isFinite(days) && days >= 1 ? Math.floor(days) : DEFAULT_STATS_DAYS;
-  const logFiles = await getLogFiles();
+  const logFiles = await getLogFiles(window);
   const filesToRead = logFiles.slice(0, window);
 
   const dailyBreakdown: DailyStats[] = [];
@@ -350,7 +360,7 @@ export async function formatRecentLogs(requestedDays: number = 1): Promise<strin
   // not just the CLI one.
   const days = Number.isFinite(requestedDays) && requestedDays > 0 ? Math.floor(requestedDays) : 1;
 
-  const logFiles = await getLogFiles();
+  const logFiles = await getLogFiles(days);
   const filesToRead = logFiles.slice(0, days);
 
   const allEntries: UsageEntry[] = [];
