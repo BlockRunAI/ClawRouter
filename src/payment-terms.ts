@@ -48,11 +48,36 @@ const USDC_BY_NETWORK: Readonly<Record<string, string>> = {
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 /** The fields of an x402 payment requirement this module reads (v1 and v2). */
-export type PaymentTerms = { network?: unknown; asset?: unknown; extra?: unknown };
+export type PaymentTerms = {
+  network?: unknown;
+  asset?: unknown;
+  extra?: unknown;
+  maxTimeoutSeconds?: unknown;
+};
 
-/** True when a requirement asks for USDC on a chain BlockRun settles on. */
+/**
+ * The longest an authorization may stay valid, in seconds. The signer makes a
+ * payment valid until now + the 402's `maxTimeoutSeconds`, so a 402 asking for
+ * months would produce a payment that can still settle months later. BlockRun
+ * asks for 300 (600 for media jobs, 3600 for a Solana batch escrow); an hour
+ * leaves room for that and no more.
+ */
+export const MAX_AUTHORIZATION_SECONDS = 3600;
+
+/** True when a requirement's validity window is within MAX_AUTHORIZATION_SECONDS. */
+function hasBoundedLifetime(req: PaymentTerms): boolean {
+  const t = req.maxTimeoutSeconds;
+  if (t === undefined) return true; // the scheme's own default applies
+  return typeof t === "number" && Number.isFinite(t) && t > 0 && t <= MAX_AUTHORIZATION_SECONDS;
+}
+
+/**
+ * True when a requirement asks for USDC on a chain BlockRun settles on, with a
+ * validity window of at most MAX_AUTHORIZATION_SECONDS.
+ */
 export function isPayableTerms(req: PaymentTerms): boolean {
   if (typeof req.network !== "string" || typeof req.asset !== "string") return false;
+  if (!hasBoundedLifetime(req)) return false;
   const usdc = USDC_BY_NETWORK[req.network];
   if (usdc === undefined) return false;
   if (EVM_ADDRESS.test(req.asset)) {
@@ -81,7 +106,8 @@ export class PaymentTermsError extends Error {
       .join(", ");
     super(
       `ClawRouter refused to sign: the 402 asks for ${asked || "nothing it can read"}. ` +
-        "ClawRouter only pays USDC on Base, Arc or Solana. Nothing was signed.",
+        "ClawRouter only pays USDC on Base, Arc or Solana, with an authorization valid " +
+        `for at most ${MAX_AUTHORIZATION_SECONDS / 60} minutes. Nothing was signed.`,
     );
     this.name = "PaymentTermsError";
   }
