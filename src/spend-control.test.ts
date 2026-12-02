@@ -1176,3 +1176,26 @@ describe("hourly/daily windows across processes sharing spending.json", () => {
     expect(a.getSpending("hourly")).toBeCloseTo(0.7);
   });
 });
+
+describe("allowedNetworks matches the Solana id live quotes carry", () => {
+  // Live gateways and @x402/svm send the 32-character genesis prefix. The
+  // constant used to be the full hash, so allowlisting Solana refused every
+  // Solana payment.
+  const LIVE_SOLANA = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+  const FULL_SOLANA = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+
+  it("CAIP2_SOLANA_MAINNET is the spelling quotes carry", () => {
+    expect(CAIP2_SOLANA_MAINNET).toBe(LIVE_SOLANA);
+  });
+
+  it.each([LIVE_SOLANA, FULL_SOLANA])(
+    "an allowlist written as %s lets a live quote through",
+    (entry) => {
+      const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
+      control.setPolicy("allowedNetworks", [entry]);
+      expect(control.check(0.01, { network: LIVE_SOLANA }).allowed).toBe(true);
+      expect(control.check(0.01, { network: FULL_SOLANA }).allowed).toBe(true);
+      expect(control.check(0.01, { network: "eip155:8453" }).allowed).toBe(false);
+    },
+  );
+});

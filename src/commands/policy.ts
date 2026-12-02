@@ -24,6 +24,7 @@ import {
   POLICY_LISTS,
   SpendControl,
   SpendPolicyConflictError,
+  normalizeNetwork,
   normalizePayee,
   type PolicyList,
   type SpendLimits,
@@ -115,7 +116,7 @@ function isListAction(v: string): v is ListAction {
 /** Why `value` must not enter `list`, or undefined when it may. */
 function rejectValue(list: PolicyList, value: string): string | undefined {
   if (list === "allowedNetworks") {
-    return PAYABLE_NETWORKS.includes(value)
+    return PAYABLE_NETWORKS.includes(normalizeNetwork(value))
       ? undefined
       : `"${value}" is not a network the proxy can pay on — allowedNetworks accepts only ${CAIP2_BASE} (Base), ${CAIP2_SOLANA_MAINNET} (Solana mainnet) or ${CAIP2_ARC} (Arc), not a nickname. Other CAIP-2 ids are well formed but cannot appear in a payment quote, so allowlisting one would only block payments`;
   }
@@ -182,7 +183,9 @@ function nextListValue(
 ): { next: string[] | undefined } | { reject: string } {
   const have = current ?? [];
   // normalizePayee lowercases EVM addresses so "0xAbC…" and "0xabc…" dedupe; it is a no-op on CAIP-2 ids.
-  const wanted = [...new Set(plan.values.map(normalizePayee))];
+  // normalizeNetwork gives the Solana genesis id one spelling, so either form
+  // the user types matches the quote and dedupes.
+  const wanted = [...new Set(plan.values.map((v) => normalizeNetwork(normalizePayee(v))))];
   switch (plan.action) {
     case "set":
       return { next: wanted };

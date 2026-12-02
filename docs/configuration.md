@@ -753,9 +753,11 @@ proxy startup — **edit it, then restart the proxy** for changes to take effect
 
 **Networks are CAIP-2, not nicknames.** `base` does not match `eip155:8453`
 and fails closed. Use `eip155:8453` for Base and
-`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d` for Solana mainnet and
+`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` for Solana mainnet and
 `eip155:5042` for Arc; they are exported as `CAIP2_BASE`, `CAIP2_SOLANA_MAINNET`
-and `CAIP2_ARC`.
+and `CAIP2_ARC`. The full-genesis Solana id
+(`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d`) is accepted too and
+stored as the short one, which is the form payment quotes carry.
 
 EVM addresses in `allowedPayees`, `blockedPayees` and `allowedAssets` are
 compared case-insensitively, so checksummed and lowercase forms both match.

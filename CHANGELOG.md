@@ -26,6 +26,15 @@ same way.
 
 Reported in an outside threat model (source review).
 
+### `allowedNetworks` with Solana no longer blocks every Solana payment
+
+`CAIP2_SOLANA_MAINNET` was the full genesis hash, but the gateways and
+`@x402/svm` carry the 32-character prefix (`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`).
+An operator who allowlisted Solana had every Solana payment refused, and
+`/policy` rejected the id that would have matched. The constant is now the
+short form, both spellings are accepted, and stored policies are read as the
+short form.
+
 ---
 
 ## v0.12.333 — December 1, 2026
