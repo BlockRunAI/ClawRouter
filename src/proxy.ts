@@ -5142,7 +5142,7 @@ type ModelRequestResult = {
   success: boolean;
   /**
    * ClawRouter itself refused this attempt (402 terms it never pays, a
-   * cross-origin redirect). Every model shares the gateway, so nothing later in
+   * cross-origin redirect, the cost cap, the spend policy). Every model shares the gateway, so nothing later in
    * the chain may run — not a retry, not a free model. Read from this flag, not
    * from the message, which echoes server-supplied text.
    */
@@ -5354,6 +5354,7 @@ async function tryModelRequest(
         errorStatus: 429,
         isProviderError: false,
         errorCategory: "payment_error",
+        refusedLocally: true,
       };
     }
     if (err instanceof PaymentTermsError || err instanceof RedirectOriginError) {
@@ -5389,6 +5390,7 @@ async function tryModelRequest(
         errorStatus: 403,
         isProviderError: false,
         errorCategory: "payment_error",
+        refusedLocally: true,
       };
     }
     // Name the connection that broke. undici collapses every network failure
