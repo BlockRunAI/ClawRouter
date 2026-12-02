@@ -102,13 +102,14 @@ async function parseLogFile(filePath: string): Promise<UsageEntry[]> {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The entries stamped at or after `since` (ms). An entry whose timestamp does
- * not parse is kept: dropping it would hide a request rather than misdate one.
+ * The entries stamped inside [since, now] (ms). An entry whose timestamp does
+ * not parse cannot be placed in the window, and one stamped after `now` (a
+ * clock that was corrected backwards) has not happened yet; both are left out.
  */
-function withinWindow(entries: UsageEntry[], since: number): UsageEntry[] {
+function withinWindow(entries: UsageEntry[], since: number, now: number): UsageEntry[] {
   return entries.filter((e) => {
     const t = Date.parse(e.timestamp);
-    return Number.isNaN(t) || t >= since;
+    return Number.isFinite(t) && t >= since && t <= now;
   });
 }
 
@@ -204,7 +205,7 @@ export async function getStats(days: number = 7): Promise<AggregatedStats> {
   for (const file of filesToRead) {
     const date = file.replace("usage-", "").replace(".jsonl", "");
     const filePath = join(LOG_DIR, file);
-    const entries = withinWindow(await parseLogFile(filePath), since);
+    const entries = withinWindow(await parseLogFile(filePath), since, now);
 
     if (entries.length === 0) continue;
 
@@ -268,7 +269,7 @@ export async function getStats(days: number = 7): Promise<AggregatedStats> {
   }
 
   return {
-    period: window === 1 ? "today" : `last ${window} days`,
+    period: window === 1 ? "last 24 hours" : `last ${window} days`,
     totalRequests,
     totalCost,
     totalBaselineCost,
@@ -385,7 +386,7 @@ export async function formatRecentLogs(requestedDays: number = 1): Promise<strin
 
   const allEntries: UsageEntry[] = [];
   for (const file of filesToRead) {
-    const entries = withinWindow(await parseLogFile(join(LOG_DIR, file)), since);
+    const entries = withinWindow(await parseLogFile(join(LOG_DIR, file)), since, now);
     allEntries.push(...entries);
   }
 

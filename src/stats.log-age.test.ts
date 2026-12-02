@@ -51,7 +51,7 @@ describe("usage log age window", () => {
 
     const stats = await getStats(1);
     expect(stats.totalRequests).toBe(0);
-    expect(stats.period).toBe("today");
+    expect(stats.period).toBe("last 24 hours");
 
     const out = await formatRecentLogs(1);
     expect(out).toContain("No requests found");
@@ -124,6 +124,21 @@ describe("usage log age window", () => {
     const out = await formatRecentLogs(1);
     expect(out).toContain("inside");
     expect(out).not.toContain("too-old");
+  });
+
+  it("leaves out entries stamped in the future or with no readable time", async () => {
+    await addEntries(
+      "2026-11-30",
+      at("ok", "2026-11-30T08:00:00.000Z"),
+      at("future", "2026-11-30T10:00:00.000Z"),
+      at("garbled", "not-a-time"),
+    );
+    const { getStats, formatRecentLogs } = await import("./stats.js");
+
+    expect(Object.keys((await getStats(1)).byModel)).toEqual(["ok"]);
+    const out = await formatRecentLogs(1);
+    expect(out).not.toContain("future");
+    expect(out).not.toContain("garbled");
   });
 
   it("applies the same rolling cut to a multi-day window", async () => {
