@@ -28,6 +28,7 @@ import { writeFile, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { readTextFile } from "./fs-read.js";
+import { assertGatewayPollUrl } from "./payment-terms.js";
 
 /** Legacy/ClawRouter-local key file. */
 export const API_KEY_FILE = join(homedir(), ".openclaw", "blockrun", "api-key");
@@ -426,7 +427,11 @@ export async function pollApiKeyJob(
   if (response.status !== 202) return response;
   const initial = (await response.clone().json()) as { poll_url?: string };
   if (!initial.poll_url) throw new Error("Async account response missing poll_url");
-  const pollUrl = new URL(initial.poll_url, `${normalizeApiKeyBase(apiBase)}/`).href;
+  // On the gateway's origin only: every poll carries the account's bearer key.
+  const pollUrl = assertGatewayPollUrl(
+    new URL(initial.poll_url, `${normalizeApiKeyBase(apiBase)}/`).href,
+    normalizeApiKeyBase(apiBase),
+  );
   const abort = AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]);
   while (!abort.aborted) {
     const polled = await payFetch(pollUrl, { signal: abort });

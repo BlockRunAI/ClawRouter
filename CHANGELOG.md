@@ -4,6 +4,30 @@ All notable changes to ClawRouter.
 
 ---
 
+## Unreleased
+
+### ClawRouter only signs USDC on Base, Arc or Solana, and only polls its gateway
+
+x402 lets the server name the chain, token and payee of every payment, and
+ClawRouter signed whatever a 402 named. It now signs only USDC on the three
+chains BlockRun settles on. The rule filters the 402's offers before one is
+picked, so a 402 that also lists a foreign token still pays in USDC, and one
+that offers nothing else is refused with `payment_terms_refused` before
+anything is signed. The Solana batch payer gets the same rule. Operators who
+want the payee pinned as well keep using `allowedPayees`; it is not pinned by
+default because BlockRun settles to several treasuries and adds them
+server-side.
+
+Async image, video and image-edit jobs signed a fresh payment on every poll of
+whatever `poll_url` the job returned, on any host. A poll URL must now be on
+the gateway's own origin; one that is not is refused before any request. The
+API-key rail had the same gap with the account's bearer key, and is fixed the
+same way.
+
+Reported in an outside threat model (source review).
+
+---
+
 ## v0.12.333 — December 1, 2026
 
 ### A paid answer's text no longer buys a second answer
