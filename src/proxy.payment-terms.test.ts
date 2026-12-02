@@ -41,6 +41,7 @@ function challenge(asset: string): string {
 let gateway: Server;
 let elsewhere: Server;
 let proxy: ProxyHandle;
+const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
 let askFor = BASE_USDC;
 let signedAtGateway = 0;
 let wethSigned = 0;
@@ -48,6 +49,10 @@ let elsewhereHits = 0;
 let elsewhereUrl = "";
 let redirectPaidElsewhere = false;
 let paidSends = 0;
+let rateLimitFirst = false;
+let pollRedirects = false;
+let freeServed = 0;
+let unpaidModels: string[] = [];
 
 beforeAll(async () => {
   elsewhere = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -59,10 +64,46 @@ beforeAll(async () => {
   elsewhereUrl = `http://127.0.0.1:${(elsewhere.address() as AddressInfo).port}`;
 
   gateway = createServer((req: IncomingMessage, res: ServerResponse) => {
-    req.on("data", () => {});
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
+      const body = Buffer.concat(chunks).toString();
       const paid = req.headers["payment-signature"] || req.headers["x-payment"];
       if (!paid) {
+        try {
+          unpaidModels.push(String((JSON.parse(body) as { model?: string }).model));
+        } catch {
+          /* not JSON */
+        }
+        // Free models are served without payment, as on the real gateway.
+        if (body.includes('"model":"free/')) {
+          freeServed++;
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              id: "free",
+              object: "chat.completion",
+              model: "free",
+              choices: [
+                {
+                  index: 0,
+                  message: { role: "assistant", content: "free" },
+                  finish_reason: "stop",
+                },
+              ],
+              usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+            }),
+          );
+          return;
+        }
+        if (rateLimitFirst && req.url === "/v1/chat/completions") {
+          rateLimitFirst = false;
+          res.writeHead(429, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({ error: { message: "rate limited", type: "rate_limit_exceeded" } }),
+          );
+          return;
+        }
         res.writeHead(402, {
           "Content-Type": "application/json",
           "PAYMENT-REQUIRED": challenge(askFor),
@@ -95,6 +136,17 @@ beforeAll(async () => {
         res.end();
         return;
       }
+      if (req.url === "/v1/images/generations/img2") {
+        // A same-origin poll URL that redirects off-origin.
+        res.writeHead(307, { location: `${elsewhereUrl}/v1/images/generations/img2` });
+        res.end();
+        return;
+      }
+      if (req.url === "/v1/images/generations" && pollRedirects) {
+        res.writeHead(202, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: "img2", poll_url: "/v1/images/generations/img2" }));
+        return;
+      }
       if (req.url === "/v1/images/generations") {
         res.writeHead(202, { "Content-Type": "application/json" });
         res.end(
@@ -124,7 +176,7 @@ beforeAll(async () => {
     apiBase: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`,
     port: 0,
     skipBalanceCheck: true,
-    spendControl: new SpendControl({ storage: new InMemorySpendControlStorage() }),
+    spendControl: control,
   });
 }, 20_000);
 
@@ -143,6 +195,10 @@ beforeEach(() => {
   elsewhereHits = 0;
   redirectPaidElsewhere = false;
   paidSends = 0;
+  rateLimitFirst = false;
+  pollRedirects = false;
+  unpaidModels = [];
+  freeServed = 0;
 });
 
 let seq = 0;
@@ -204,6 +260,17 @@ describe("a refused challenge is not sticky", () => {
 });
 
 describe("poll URLs", () => {
+  it("does not follow a same-origin poll URL that redirects to another host", async () => {
+    pollRedirects = true;
+    const res = await fetch(`${proxy.baseUrl}/v1/images/generations`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "openai/gpt-image-2", prompt: "a dog" }),
+    });
+    expect(elsewhereHits).toBe(0);
+    expect(res.ok).toBe(false);
+  });
+
   it("does not follow an image job's poll_url to another host", async () => {
     const res = await fetch(`${proxy.baseUrl}/v1/images/generations`, {
       method: "POST",
@@ -214,5 +281,66 @@ describe("poll URLs", () => {
     expect(elsewhereHits).toBe(0);
     expect(res.status).toBe(502);
     expect(await res.text()).toContain("refused to poll");
+  });
+});
+
+describe("a local refusal ends the chain", () => {
+  // A routed request has a fallback chain, free models included.
+  async function routed(): Promise<Response> {
+    return fetch(`${proxy.baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "auto",
+        max_tokens: 10,
+        messages: [{ role: "user", content: `route me ${seq++}` }],
+      }),
+    });
+  }
+
+  it("is not read as a payment failure when the 402's text says so", async () => {
+    // The refusal message echoes the asset string; this one matches the
+    // payment-failure pattern that jumps to a free model.
+    askFor = "insufficient funds";
+    const res = await routed();
+    // Only the first model was tried: no jump to a free model.
+    expect(new Set(unpaidModels).size).toBe(1);
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain("payment_terms_refused");
+  });
+
+  it("stops after a 429 whose retry is refused", async () => {
+    rateLimitFirst = true;
+    askFor = WETH_BASE;
+    const res = await routed();
+    expect(res.status).toBe(502);
+    expect(await res.text()).toContain("payment_terms_refused");
+    // One model tried (the 429, then its retry), none after it.
+    expect(new Set(unpaidModels).size).toBe(1);
+    expect(freeServed).toBe(0);
+  });
+});
+
+describe("a spend-policy refusal on the 429 retry", () => {
+  it("ends the request instead of moving on to another model", async () => {
+    rateLimitFirst = true;
+    control.setLimit("perRequest", 0.0000001);
+    try {
+      const res = await fetch(`${proxy.baseUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          // A profile whose first model no earlier test used, so no cached
+          // challenge lets pre-auth sign (and refuse) before the 429.
+          model: "premium",
+          max_tokens: 10,
+          messages: [{ role: "user", content: `policy ${seq++}` }],
+        }),
+      });
+      expect(res.status).toBe(403);
+      expect(new Set(unpaidModels).size).toBe(1);
+    } finally {
+      control.clearLimit("perRequest");
+    }
   });
 });

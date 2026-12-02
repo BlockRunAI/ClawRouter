@@ -623,7 +623,10 @@ export class SpendControl {
           reason: "Network policy is configured but no network was provided to check()",
         };
       }
-      if (!this.limits.allowedNetworks.includes(normalizeNetwork(counterparty.network))) {
+      // Both sides: a custom SpendControlStorage may hand back stored entries
+      // in the full Solana spelling without going through load()'s normalization.
+      const quoted = normalizeNetwork(counterparty.network);
+      if (!this.limits.allowedNetworks.some((n) => normalizeNetwork(n) === quoted)) {
         return {
           allowed: false,
           blockedByPolicy: "allowedNetworks",

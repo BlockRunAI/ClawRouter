@@ -5140,6 +5140,13 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
 /** Result of attempting a model request */
 type ModelRequestResult = {
   success: boolean;
+  /**
+   * ClawRouter itself refused this attempt (402 terms it never pays, a
+   * cross-origin redirect, the cost cap, the spend policy). Every model shares the gateway, so nothing later in
+   * the chain may run — not a retry, not a free model. Read from this flag, not
+   * from the message, which echoes server-supplied text.
+   */
+  refusedLocally?: boolean;
   response?: Response;
   errorBody?: string;
   errorStatus?: number;
@@ -5347,6 +5354,7 @@ async function tryModelRequest(
         errorStatus: 429,
         isProviderError: false,
         errorCategory: "payment_error",
+        refusedLocally: true,
       };
     }
     if (err instanceof PaymentTermsError || err instanceof RedirectOriginError) {
@@ -5366,6 +5374,7 @@ async function tryModelRequest(
         errorStatus: 502,
         isProviderError: false,
         errorCategory: "payment_error",
+        refusedLocally: true,
       };
     }
     if (err instanceof SpendPolicyError) {
@@ -5381,6 +5390,7 @@ async function tryModelRequest(
         errorStatus: 403,
         isProviderError: false,
         errorCategory: "payment_error",
+        refusedLocally: true,
       };
     }
     // Name the connection that broke. undici collapses every network failure
@@ -7604,7 +7614,9 @@ async function proxyRequest(
       // Must be checked BEFORE isProviderError gate: payment settlement failures
       // may return non-standard HTTP codes that categorizeError doesn't recognize,
       // causing isProviderError=false and breaking out of the fallback loop.
-      const isPaymentErr = isPaymentFailure(result.errorBody);
+      // A local refusal carries server-supplied text in its message; it must not
+      // be read as a payment failure and sent on to a free model.
+      const isPaymentErr = !result.refusedLocally && isPaymentFailure(result.errorBody);
       recordAttempt(tryModel, result, false);
 
       if (isPaymentErr && !catalog.freeIds.has(tryModel) && !isLastAttempt) {
@@ -7795,6 +7807,21 @@ async function proxyRequest(
                   const costEst = parseMicros(estimate(tryModel, body.length, maxTokens));
                   if (costEst !== undefined) sessionSpend.recordSuccess(costEst);
                 }
+                break;
+              }
+              // Refused locally on the retry: stop the chain, as a first-attempt
+              // refusal does, instead of moving on and possibly paying again.
+              if (retryResult.refusedLocally) {
+                lastError = {
+                  body: retryResult.errorBody || "refused",
+                  status: retryResult.errorStatus || 502,
+                  requestId: retryResult.upstreamRequestId,
+                };
+                failedAttempts.push({
+                  model: tryModel,
+                  reason: "refused_locally",
+                  status: lastError.status,
+                });
                 break;
               }
               // Retry also failed — fall through to markRateLimited

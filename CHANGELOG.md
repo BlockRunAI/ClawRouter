@@ -32,6 +32,12 @@ the request stops there instead of falling back to another paid model. On
 Base and Arc the payment must also be an EIP-3009 authorization: a `permit2`
 offer, which can have an unlimited USDC approval signed, is refused.
 
+A refusal ends the request, including a cost-cap or spend-policy refusal on
+the retry after a 429 (which used to move on to the next model, sometimes a
+free one that hid the refusal): it is never retried after a 429, and never read
+as a payment failure that moves on to a free model (the refusal message
+quotes the 402, so its text cannot be trusted for that).
+
 Reported in an outside threat model (source review).
 
 ### `allowedNetworks` with Solana no longer blocks every Solana payment
