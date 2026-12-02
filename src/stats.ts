@@ -99,6 +99,20 @@ async function parseLogFile(filePath: string): Promise<UsageEntry[]> {
   }
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The entries stamped inside [since, now] (ms). An entry whose timestamp does
+ * not parse cannot be placed in the window, and one stamped after `now` (a
+ * clock that was corrected backwards) has not happened yet; both are left out.
+ */
+function withinWindow(entries: UsageEntry[], since: number, now: number): UsageEntry[] {
+  return entries.filter((e) => {
+    const t = Date.parse(e.timestamp);
+    return Number.isFinite(t) && t >= since && t <= now;
+  });
+}
+
 /**
  * Get list of available log files sorted by date (newest first).
  *
@@ -171,8 +185,13 @@ export async function getStats(days: number = 7): Promise<AggregatedStats> {
   // reads as zero, while the period rendered "last -1 days". Same guard as
   // formatRecentLogs and resolveStatsDays: an unusable window is the default.
   const window = Number.isFinite(days) && days >= 1 ? Math.floor(days) : DEFAULT_STATS_DAYS;
-  const logFiles = await getLogFiles(window);
-  const filesToRead = logFiles.slice(0, window);
+  // A rolling window of N days touches N+1 UTC dates, so read up to N+1 day
+  // files and keep only the entries stamped inside the window: the oldest
+  // file holds both requests inside it and requests older than it.
+  const now = Date.now();
+  const since = now - window * DAY_MS;
+  const logFiles = await getLogFiles(window, now);
+  const filesToRead = logFiles.slice(0, window + 1);
 
   const dailyBreakdown: DailyStats[] = [];
   const allByTier: Record<string, { count: number; cost: number }> = {};
@@ -186,7 +205,7 @@ export async function getStats(days: number = 7): Promise<AggregatedStats> {
   for (const file of filesToRead) {
     const date = file.replace("usage-", "").replace(".jsonl", "");
     const filePath = join(LOG_DIR, file);
-    const entries = await parseLogFile(filePath);
+    const entries = withinWindow(await parseLogFile(filePath), since, now);
 
     if (entries.length === 0) continue;
 
@@ -250,7 +269,7 @@ export async function getStats(days: number = 7): Promise<AggregatedStats> {
   }
 
   return {
-    period: window === 1 ? "today" : `last ${window} days`,
+    period: window === 1 ? "last 24 hours" : `last ${window} days`,
     totalRequests,
     totalCost,
     totalBaselineCost,
@@ -360,12 +379,14 @@ export async function formatRecentLogs(requestedDays: number = 1): Promise<strin
   // not just the CLI one.
   const days = Number.isFinite(requestedDays) && requestedDays > 0 ? Math.floor(requestedDays) : 1;
 
-  const logFiles = await getLogFiles(days);
-  const filesToRead = logFiles.slice(0, days);
+  const now = Date.now();
+  const since = now - days * DAY_MS;
+  const logFiles = await getLogFiles(days, now);
+  const filesToRead = logFiles.slice(0, days + 1);
 
   const allEntries: UsageEntry[] = [];
   for (const file of filesToRead) {
-    const entries = await parseLogFile(join(LOG_DIR, file));
+    const entries = withinWindow(await parseLogFile(join(LOG_DIR, file)), since, now);
     allEntries.push(...entries);
   }
 
