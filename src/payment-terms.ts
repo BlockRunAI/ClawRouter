@@ -48,15 +48,26 @@ const USDC_BY_NETWORK: Readonly<Record<string, string>> = {
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 /** The fields of an x402 payment requirement this module reads (v1 and v2). */
-export type PaymentTerms = { network?: unknown; asset?: unknown };
+export type PaymentTerms = { network?: unknown; asset?: unknown; extra?: unknown };
 
 /** True when a requirement asks for USDC on a chain BlockRun settles on. */
 export function isPayableTerms(req: PaymentTerms): boolean {
   if (typeof req.network !== "string" || typeof req.asset !== "string") return false;
   const usdc = USDC_BY_NETWORK[req.network];
   if (usdc === undefined) return false;
-  // EVM addresses are case-insensitive hex; Solana base58 is case-sensitive.
-  return EVM_ADDRESS.test(req.asset) ? req.asset.toLowerCase() === usdc : req.asset === usdc;
+  if (EVM_ADDRESS.test(req.asset)) {
+    // EVM addresses are case-insensitive hex. The transfer must be an EIP-3009
+    // authorization (what BlockRun's exact offers use): a "permit2" offer can
+    // also have the signer sign an unlimited USDC approval to Permit2.
+    if (req.asset.toLowerCase() !== usdc) return false;
+    const method =
+      req.extra && typeof req.extra === "object"
+        ? (req.extra as { assetTransferMethod?: unknown }).assetTransferMethod
+        : undefined;
+    return method === undefined || method === "eip3009";
+  }
+  // Solana base58 is case-sensitive.
+  return req.asset === usdc;
 }
 
 /** Refusal to sign a 402 whose every offer breaks the payment-terms rule. */
@@ -142,4 +153,64 @@ export function registerPaymentTermsHook(client: BeforeHookClient): void {
       throw new PaymentTermsError([context.selectedRequirements]);
     }
   });
+}
+
+/** Refusal to follow a redirect off the origin a request was sent to. */
+export class RedirectOriginError extends Error {
+  constructor(from: string, to: string) {
+    super(
+      `ClawRouter refused a redirect from ${originOf(from)} to ${to}: requests that may ` +
+        "carry a payment are only re-sent on the same origin.",
+    );
+    this.name = "RedirectOriginError";
+  }
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 5;
+
+type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+/**
+ * Rule 2 for HTTP redirects. `fetch` follows a redirect to any host and keeps
+ * every header but `Authorization`, so a signed x402 payment header would go
+ * wherever a 3xx pointed. This follows redirects by hand and only on the
+ * origin the request was sent to (the gateway answers a trailing slash with a
+ * same-origin 308, so redirects cannot simply be refused). Method and body are
+ * kept for 307/308 and dropped for 303, and for 301/302 after a POST, as the
+ * fetch spec does.
+ */
+export async function fetchWithinOrigin(
+  fetchFn: Fetch,
+  request: Request,
+  init?: RequestInit,
+): Promise<Response> {
+  const origin = new URL(request.url).origin;
+  let current = request;
+  for (let hop = 0; ; hop++) {
+    // Keep a copy: the body is consumed by the send, and a 307/308 re-sends it.
+    const retained = current.clone();
+    const response = await fetchFn(current, { ...init, redirect: "manual" });
+    const location = response.headers.get("location");
+    if (!REDIRECT_STATUSES.has(response.status) || location === null) return response;
+    const target = new URL(location, current.url);
+    if (target.origin !== origin) {
+      await response.body?.cancel();
+      throw new RedirectOriginError(current.url, target.href);
+    }
+    if (hop >= MAX_REDIRECTS) return response;
+    await response.body?.cancel();
+    const becomesGet =
+      response.status === 303 ||
+      ((response.status === 301 || response.status === 302) && retained.method === "POST");
+    if (becomesGet) {
+      const headers = new Headers(retained.headers);
+      for (const name of ["content-type", "content-length", "content-encoding"]) {
+        headers.delete(name);
+      }
+      current = new Request(target, { method: "GET", headers, signal: retained.signal });
+    } else {
+      current = new Request(target, retained);
+    }
+  }
 }

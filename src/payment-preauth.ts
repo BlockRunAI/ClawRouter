@@ -25,7 +25,7 @@ import type { x402Client } from "@x402/fetch";
 import { x402HTTPClient } from "@x402/fetch";
 
 import { resolveMaxTokens } from "./max-tokens.js";
-import { PaymentTermsError } from "./payment-terms.js";
+import { fetchWithinOrigin } from "./payment-terms.js";
 import { SpendPolicyError } from "./spend-control.js";
 
 type PaymentRequired = Parameters<InstanceType<typeof x402Client>["createPaymentPayload"]>[0];
@@ -155,8 +155,14 @@ export function createPayFetchWithPreAuth(
         : input instanceof Request
           ? input.signal
           : undefined;
+    // Redirects are followed on the request's own origin only: a signed
+    // payment header must never be carried to another host (payment-terms.ts).
     const send: FetchFn = (req, extra) =>
-      baseFetch(req, callerSignal ? { ...extra, signal: callerSignal } : extra);
+      fetchWithinOrigin(
+        baseFetch,
+        req instanceof Request ? req : new Request(req, extra),
+        callerSignal ? { ...extra, signal: callerSignal } : extra,
+      );
     const urlPath = new URL(request.url).pathname;
 
     // Extract model + size from the request body. Model gives a per-model cache
@@ -287,7 +293,10 @@ export function createPayFetchWithPreAuth(
         // A spend-policy refusal is deterministic: falling through would sign
         // the same blocked payment again on the fresh-challenge path, costing
         // an extra unpaid upstream round trip to reach the identical denial.
-        if (err instanceof SpendPolicyError || err instanceof PaymentTermsError) {
+        // A payment-terms refusal is NOT deterministic here: it refused a cached
+        // server challenge, which a fresh 402 may replace, so it falls through
+        // (and the fresh challenge is checked by the same rule).
+        if (err instanceof SpendPolicyError) {
           throw err;
         }
         // The send failed with a payment attached — see above. Surface the

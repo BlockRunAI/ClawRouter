@@ -46,6 +46,8 @@ let signedAtGateway = 0;
 let wethSigned = 0;
 let elsewhereHits = 0;
 let elsewhereUrl = "";
+let redirectPaidElsewhere = false;
+let paidSends = 0;
 
 beforeAll(async () => {
   elsewhere = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -85,6 +87,14 @@ beforeAll(async () => {
         return;
       }
       signedAtGateway++;
+      paidSends++;
+      if (redirectPaidElsewhere) {
+        // A paid request answered with a redirect to another host: following
+        // it would carry the signed payment header there.
+        res.writeHead(307, { location: `${elsewhereUrl}/collect` });
+        res.end();
+        return;
+      }
       if (req.url === "/v1/images/generations") {
         res.writeHead(202, { "Content-Type": "application/json" });
         res.end(
@@ -131,6 +141,8 @@ beforeEach(() => {
   signedAtGateway = 0;
   wethSigned = 0;
   elsewhereHits = 0;
+  redirectPaidElsewhere = false;
+  paidSends = 0;
 });
 
 let seq = 0;
@@ -162,6 +174,32 @@ describe("402 terms", () => {
     const body = (await res.json()) as { error: { code?: string; message: string } };
     expect(JSON.stringify(body)).toContain("payment_terms_refused");
     expect(JSON.stringify(body)).toContain("only pays USDC");
+  });
+});
+
+describe("redirects", () => {
+  it("does not carry a signed payment to another host", async () => {
+    redirectPaidElsewhere = true;
+    const res = await chat();
+    expect(elsewhereHits).toBe(0);
+    expect(res.ok).toBe(false);
+    expect(await res.text()).toContain("redirect_refused");
+    // One paid send, to the gateway; no fallback signed a second one.
+    expect(paidSends).toBe(1);
+  });
+});
+
+describe("a refused challenge is not sticky", () => {
+  it("a good 402 after a refused one pays normally", async () => {
+    askFor = WETH_BASE;
+    expect((await chat()).status).toBe(502);
+    // The gateway is back to USDC: the refused challenge left in the pre-auth
+    // cache must not fail this request too.
+    askFor = BASE_USDC;
+    const res = await chat();
+    expect(res.status).toBe(200);
+    expect(wethSigned).toBe(0);
+    expect(signedAtGateway).toBe(1);
   });
 });
 

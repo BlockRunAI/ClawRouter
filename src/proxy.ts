@@ -55,6 +55,7 @@ import { createPayFetchWithPreAuth, type SolanaBatchRoute } from "./payment-prea
 import {
   assertGatewayPollUrl,
   PaymentTermsError,
+  RedirectOriginError,
   registerPaymentTermsHook,
   registerPaymentTermsPolicy,
   type BeforeHookClient,
@@ -5348,17 +5349,18 @@ async function tryModelRequest(
         errorCategory: "payment_error",
       };
     }
-    if (err instanceof PaymentTermsError) {
-      // The 402 asked for a token or chain ClawRouter never pays. Every model
-      // goes through the same gateway, so the next one would get the same
-      // answer: stop here, unsigned.
+    if (err instanceof PaymentTermsError || err instanceof RedirectOriginError) {
+      // The 402 asked for a token or chain ClawRouter never pays, or the
+      // gateway redirected a request to another host. Every model goes through
+      // the same gateway, so the next one would get the same answer, and after
+      // a redirect a payment may already have been sent: stop here.
       return {
         success: false,
         errorBody: JSON.stringify({
           error: {
             message: errorMsg,
             type: "payment_terms_refused",
-            code: "payment_terms_refused",
+            code: err instanceof RedirectOriginError ? "redirect_refused" : "payment_terms_refused",
           },
         }),
         errorStatus: 502,

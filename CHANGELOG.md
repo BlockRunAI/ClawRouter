@@ -24,6 +24,14 @@ the gateway's own origin; one that is not is refused before any request. The
 API-key rail had the same gap with the account's bearer key, and is fixed the
 same way.
 
+The same rule covers HTTP redirects: `fetch` followed a 3xx to any host and
+kept the signed payment header. Wallet-rail requests now follow redirects
+only on the origin they were sent to (the gateway's own trailing-slash 308
+still works); a cross-origin redirect is refused with `redirect_refused`, and
+the request stops there instead of falling back to another paid model. On
+Base and Arc the payment must also be an EIP-3009 authorization: a `permit2`
+offer, which can have an unlimited USDC approval signed, is refused.
+
 Reported in an outside threat model (source review).
 
 ### `allowedNetworks` with Solana no longer blocks every Solana payment

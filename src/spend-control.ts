@@ -142,7 +142,7 @@ export interface SpendLimits {
   blockedPayees?: string[];
   /**
    * CAIP-2 identifiers matching x402 `selectedRequirements.network`
-   * (e.g. `eip155:8453`, `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d`).
+   * (e.g. `eip155:8453`, `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`).
    * Nicknames such as `base` or `solana` do not match and fail closed.
    */
   allowedNetworks?: string[];

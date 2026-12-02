@@ -20,7 +20,9 @@ import {
   assertGatewayPollUrl,
   isPayableTerms,
   PaymentTermsError,
+  fetchWithinOrigin,
   PollUrlOriginError,
+  RedirectOriginError,
   registerPaymentTermsHook,
   registerPaymentTermsPolicy,
   type PolicyClient,
@@ -226,5 +228,118 @@ describe("pollApiKeyJob does not send the key off the gateway", () => {
     ).rejects.toBeInstanceOf(PollUrlOriginError);
     expect(sent).toEqual([]);
     expect(hits).toBe(0);
+  });
+});
+
+describe("EVM transfer method", () => {
+  it("accepts EIP-3009, stated or implied", () => {
+    expect(
+      isPayableTerms({ network: "eip155:8453", asset: BASE_USDC, extra: { name: "USD Coin" } }),
+    ).toBe(true);
+    expect(
+      isPayableTerms({
+        network: "eip155:5042",
+        asset: ARC_USDC,
+        extra: { assetTransferMethod: "eip3009" },
+      }),
+    ).toBe(true);
+  });
+
+  it("refuses a permit2 offer, which can have an unlimited approval signed", () => {
+    expect(
+      isPayableTerms({
+        network: "eip155:8453",
+        asset: BASE_USDC,
+        extra: { assetTransferMethod: "permit2" },
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("fetchWithinOrigin", () => {
+  const servers: Server[] = [];
+  afterEach(async () => {
+    for (const s of servers.splice(0)) await new Promise<void>((r) => s.close(() => r()));
+  });
+  async function serve(
+    handler: (
+      req: import("node:http").IncomingMessage,
+      body: string,
+      res: import("node:http").ServerResponse,
+    ) => void,
+  ) {
+    const s = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => handler(req, Buffer.concat(chunks).toString(), res));
+    });
+    servers.push(s);
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+    return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+  }
+
+  it("follows a same-origin 308 and re-sends the body and payment header", async () => {
+    const seen: Array<{ url?: string; body: string; pay?: string }> = [];
+    const url = await serve((req, body, res) => {
+      seen.push({ url: req.url, body, pay: req.headers["payment-signature"] as string });
+      if (req.url === "/v1/chat/completions/") {
+        res.writeHead(308, { location: "/v1/chat/completions" });
+        return res.end();
+      }
+      res.end("ok");
+    });
+    const res = await fetchWithinOrigin(
+      fetch,
+      new Request(`${url}/v1/chat/completions/`, {
+        method: "POST",
+        headers: { "payment-signature": "signed" },
+        body: '{"a":1}',
+      }),
+    );
+    expect(await res.text()).toBe("ok");
+    expect(seen.map((s) => [s.url, s.body, s.pay])).toEqual([
+      ["/v1/chat/completions/", '{"a":1}', "signed"],
+      ["/v1/chat/completions", '{"a":1}', "signed"],
+    ]);
+  });
+
+  it("refuses a redirect to another origin before sending anything there", async () => {
+    let elsewhereHits = 0;
+    const elsewhere = await serve((_req, _body, res) => {
+      elsewhereHits++;
+      res.end("stolen");
+    });
+    const gateway = await serve((_req, _body, res) => {
+      res.writeHead(307, { location: `${elsewhere}/collect` });
+      res.end();
+    });
+    await expect(
+      fetchWithinOrigin(
+        fetch,
+        new Request(`${gateway}/v1/x`, {
+          method: "POST",
+          headers: { "payment-signature": "signed" },
+          body: "{}",
+        }),
+      ),
+    ).rejects.toBeInstanceOf(RedirectOriginError);
+    expect(elsewhereHits).toBe(0);
+  });
+
+  it("turns a 303 into a body-less GET", async () => {
+    const seen: Array<[string | undefined, string | undefined, string]> = [];
+    const url = await serve((req, body, res) => {
+      seen.push([req.method, req.url, body]);
+      if (req.url === "/a") {
+        res.writeHead(303, { location: "/b" });
+        return res.end();
+      }
+      res.end("done");
+    });
+    await fetchWithinOrigin(fetch, new Request(`${url}/a`, { method: "POST", body: "x" }));
+    expect(seen).toEqual([
+      ["POST", "/a", "x"],
+      ["GET", "/b", ""],
+    ]);
   });
 });
