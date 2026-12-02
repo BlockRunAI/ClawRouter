@@ -4,6 +4,31 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.337 — December 2, 2026
+
+### Fixed
+
+- **Usage stats no longer report old days as recent (#680, #681).** The logger
+  writes one file per UTC day, and only on days with a request, but `doctor`'s
+  "Last 24h", `/stats` ("last 7 days") and `clawrouter logs` took the newest N
+  files as the last N days. After a quiet spell a request from weeks ago showed
+  up as the last 24 hours. Files dated before the window are now left out.
+- **DeepSeek V4 Flash Vision (exp) is no longer offered for tool turns (#688,
+  #694).** The local catalog marked it `toolCalling: true` with no probe on
+  record, while router-core's live function-calling probe marks it
+  `supportsTools: false`, so the proxy and the `./router` export disagreed on
+  tool-required requests. Vision is unchanged.
+
+### Dependencies
+
+- x402 core/evm/fetch/svm 2.31.0 → 2.32.0 in lockstep (one `@x402/core`
+  copy), viem 2.58.8; openclaw, typescript-eslint and vitest in the lockfile
+  (#707, superseding #682, #683, #685).
+
+Thanks to @goranai for #681 and to @Tyagiquamar for #694.
+
+---
+
 ## v0.12.336 — December 2, 2026
 
 ### @blockrun/llm 4.6.2
