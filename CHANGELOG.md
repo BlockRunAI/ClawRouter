@@ -4,6 +4,26 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.338 — December 2, 2026
+
+### Fixed
+
+- **Usage stats cut the window by request time, not by day file (#709).**
+  A rolling N-day window spans N+1 UTC dates, but stats read at most N day
+  files: at 09:00 UTC a request from 10:00 yesterday vanished from "last 24h",
+  and a lone boundary file counted requests older than the window. Up to N+1
+  files are read now and only entries stamped inside the window count; the
+  one-day period reads "last 24 hours" instead of "today"; entries stamped in
+  the future or with no readable time are left out.
+
+### @blockrun/llm 4.6.3
+
+The SDK's Solana batch-settlement path (ClawRouter's Solana batch payer) now
+refuses a ceiling that is not a plain decimal string with or without a
+spending limit. `@x402/*` still resolves to one 2.32.0 copy.
+
+---
+
 ## v0.12.337 — December 2, 2026
 
 ### Fixed
