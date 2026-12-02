@@ -73,7 +73,12 @@ export function isPayableTerms(req: PaymentTerms): boolean {
 /** Refusal to sign a 402 whose every offer breaks the payment-terms rule. */
 export class PaymentTermsError extends Error {
   constructor(offers: readonly PaymentTerms[]) {
-    const asked = offers.map((o) => `${String(o.asset)} on ${String(o.network)}`).join(", ");
+    // Server-supplied text, so bounded: a few offers, each field cut short.
+    const clip = (v: unknown) => String(v).slice(0, 64);
+    const asked = offers
+      .slice(0, 4)
+      .map((o) => `${clip(o.asset)} on ${clip(o.network)}`)
+      .join(", ");
     super(
       `ClawRouter refused to sign: the 402 asks for ${asked || "nothing it can read"}. ` +
         "ClawRouter only pays USDC on Base, Arc or Solana. Nothing was signed.",

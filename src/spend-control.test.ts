@@ -1199,3 +1199,18 @@ describe("allowedNetworks matches the Solana id live quotes carry", () => {
     },
   );
 });
+
+describe("allowedNetworks from a storage that does not normalize", () => {
+  it("a full Solana id saved straight into storage still matches a live quote", () => {
+    const storage = new InMemorySpendControlStorage();
+    storage.save({
+      limits: { allowedNetworks: ["solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"] },
+      history: [],
+    });
+    const control = new SpendControl({ storage });
+    expect(
+      control.check(0.01, { network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" }).allowed,
+    ).toBe(true);
+    expect(control.check(0.01, { network: "eip155:8453" }).allowed).toBe(false);
+  });
+});
