@@ -4,6 +4,18 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.335 — December 2, 2026
+
+### @blockrun/llm 4.6.1
+
+ClawRouter now bundles `@blockrun/llm` 4.6.1 (was 4.3.1). The SDK is used for
+the Polymarket fund flow and the Solana batch payer; 4.6.x caps an
+authorization's validity at one hour, bounds Solana poll payments, keeps
+poll URLs and paid redirects on the gateway's origin, and adds an opt-in
+`maxCostPerCall`. `@x402/*` still resolves to one 2.31.0 copy.
+
+---
+
 ## v0.12.334 — December 1, 2026
 
 ### ClawRouter only signs USDC on Base, Arc or Solana, and only polls its gateway
