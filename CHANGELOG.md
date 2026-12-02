@@ -4,7 +4,7 @@ All notable changes to ClawRouter.
 
 ---
 
-## Unreleased
+## v0.12.334 — December 1, 2026
 
 ### ClawRouter only signs USDC on Base, Arc or Solana, and only polls its gateway
 

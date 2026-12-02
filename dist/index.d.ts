@@ -811,9 +811,14 @@ type SpendWindow = "perRequest" | "hourly" | "daily" | "session";
 type PolicyList = "allowedPayees" | "blockedPayees" | "allowedNetworks" | "allowedAssets";
 /** Base mainnet, as carried on x402 `selectedRequirements.network`. */
 declare const CAIP2_BASE = "eip155:8453";
-/** Solana mainnet genesis, as carried on x402 `selectedRequirements.network`. */
-declare const CAIP2_SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
-
+/**
+ * Solana mainnet, as carried on x402 `selectedRequirements.network`: the
+ * 32-character genesis prefix, which is what @x402/svm and all three BlockRun
+ * gateways send. This constant used to be the full genesis hash, which no live
+ * quote carries — so allowlisting Solana refused every Solana payment, and the
+ * id that would have matched was rejected by `/policy`.
+ */
+declare const CAIP2_SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 /**
  * Every network the proxy can pay on, as carried on x402
  * `selectedRequirements.network`. Single source of truth for surfaces that
@@ -847,7 +852,7 @@ interface SpendLimits {
     blockedPayees?: string[];
     /**
      * CAIP-2 identifiers matching x402 `selectedRequirements.network`
-     * (e.g. `eip155:8453`, `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d`).
+     * (e.g. `eip155:8453`, `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`).
      * Nicknames such as `base` or `solana` do not match and fail closed.
      */
     allowedNetworks?: string[];
