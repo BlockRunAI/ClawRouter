@@ -81,12 +81,65 @@ describe("usage log age window", () => {
     ]);
   });
 
-  it("still caps the window at N files", async () => {
-    await addLog("2026-11-28", "a-model");
-    await addLog("2026-11-29", "b-model");
-    await addLog("2026-11-30", "c-model");
+  // A rolling window of N days spans N+1 UTC dates: the boundary file holds
+  // requests on both sides of it, so the cut is by entry timestamp.
+  const at = (model: string, iso: string) =>
+    JSON.stringify({
+      timestamp: iso,
+      model,
+      tier: "CHEAP",
+      cost: 0.01,
+      baselineCost: 0.02,
+      savings: 0.5,
+      latencyMs: 100,
+    });
+  const addEntries = (day: string, ...lines: string[]) =>
+    writeFile(join(logs, `usage-${day}.jsonl`), lines.join("\n"));
+
+  it("counts every request in the last 24 hours across the date boundary", async () => {
+    // now = 2026-11-30T09:00Z: both requests are inside the last 24 hours.
+    await addEntries("2026-11-29", at("late-yesterday", "2026-11-29T10:00:00.000Z"));
+    await addEntries("2026-11-30", at("early-today", "2026-11-30T08:00:00.000Z"));
+    const { getStats, formatRecentLogs } = await import("./stats.js");
+
+    const stats = await getStats(1);
+    expect(stats.totalRequests).toBe(2);
+    expect(Object.keys(stats.byModel).sort()).toEqual(["early-today", "late-yesterday"]);
+    const out = await formatRecentLogs(1);
+    expect(out).toContain("late-yesterday");
+    expect(out).toContain("early-today");
+  });
+
+  it("leaves out requests in the boundary file that are older than the window", async () => {
+    await addEntries(
+      "2026-11-29",
+      at("too-old", "2026-11-29T08:59:59.000Z"),
+      at("inside", "2026-11-29T09:00:01.000Z"),
+    );
+    const { getStats, formatRecentLogs } = await import("./stats.js");
+
+    const stats = await getStats(1);
+    expect(Object.keys(stats.byModel)).toEqual(["inside"]);
+    expect(stats.totalRequests).toBe(1);
+    const out = await formatRecentLogs(1);
+    expect(out).toContain("inside");
+    expect(out).not.toContain("too-old");
+  });
+
+  it("applies the same rolling cut to a multi-day window", async () => {
+    await addEntries(
+      "2026-11-28",
+      at("outside-2d", "2026-11-28T08:00:00.000Z"),
+      at("inside-2d", "2026-11-28T10:00:00.000Z"),
+    );
+    await addEntries("2026-11-29", at("b-model", "2026-11-29T12:00:00.000Z"));
+    await addEntries("2026-11-30", at("c-model", "2026-11-30T08:00:00.000Z"));
     const { getStats } = await import("./stats.js");
 
-    expect(Object.keys((await getStats(2)).byModel).sort()).toEqual(["b-model", "c-model"]);
+    expect(Object.keys((await getStats(2)).byModel).sort()).toEqual([
+      "b-model",
+      "c-model",
+      "inside-2d",
+    ]);
   });
 });
