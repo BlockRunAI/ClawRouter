@@ -343,3 +343,52 @@ describe("fetchWithinOrigin", () => {
     ]);
   });
 });
+
+describe("authorization lifetime", () => {
+  const terms = (maxTimeoutSeconds: unknown) => ({
+    network: "eip155:8453",
+    asset: BASE_USDC,
+    maxTimeoutSeconds,
+  });
+
+  it("accepts every window the gateways ask for", () => {
+    for (const t of [300, 600, 3600, undefined]) expect(isPayableTerms(terms(t))).toBe(true);
+    expect(isPayableTerms({ network: SOL_MAINNET, asset: SOL_USDC, maxTimeoutSeconds: 3600 })).toBe(
+      true,
+    );
+  });
+
+  it("refuses a window longer than an hour, or one it cannot read", () => {
+    for (const t of [3601, 30 * 24 * 3600, Infinity, 0, -1, NaN, "300"]) {
+      expect(isPayableTerms(terms(t))).toBe(false);
+    }
+  });
+
+  it("a real x402 client signs nothing for a month-long authorization", async () => {
+    const account = privateKeyToAccount(generatePrivateKey());
+    const signer = toClientEvmSigner(
+      account,
+      createPublicClient({ chain: base, transport: http("http://127.0.0.1:1") }),
+    );
+    const x402 = new x402Client().setSpendControls(false);
+    registerPaymentTermsPolicy(x402 as unknown as PolicyClient);
+    registerExactEvmScheme(x402, { signer });
+    await expect(
+      x402.createPaymentPayload({
+        x402Version: 2,
+        resource: { url: "https://blockrun.ai/api/v1/chat/completions" },
+        accepts: [
+          {
+            scheme: "exact",
+            network: "eip155:8453",
+            amount: "1000",
+            asset: BASE_USDC,
+            payTo: "0xe9030014F5DAe217d0A152f02A043567b16c1aBf",
+            maxTimeoutSeconds: 30 * 24 * 3600,
+            extra: { name: "USD Coin", version: "2" },
+          },
+        ],
+      } as Parameters<x402Client["createPaymentPayload"]>[0]),
+    ).rejects.toThrow(/at most 60 minutes/);
+  });
+});

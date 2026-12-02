@@ -32,6 +32,12 @@ the request stops there instead of falling back to another paid model. On
 Base and Arc the payment must also be an EIP-3009 authorization: a `permit2`
 offer, which can have an unlimited USDC approval signed, is refused.
 
+A payment's validity window is capped at one hour. The signer makes an
+authorization valid for as long as the 402's `maxTimeoutSeconds` asks, so a
+402 asking for a month produced a payment that could settle a month later.
+BlockRun asks for 300 seconds, 600 for media jobs and 3600 for a Solana batch
+escrow, all of which still pay.
+
 A refusal ends the request, including a cost-cap or spend-policy refusal on
 the retry after a 429 (which used to move on to the next model, sometimes a
 free one that hid the refusal): it is never retried after a 429, and never read
