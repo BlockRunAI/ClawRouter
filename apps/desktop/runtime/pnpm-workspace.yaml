@@ -8,14 +8,14 @@ allowBuilds:
 packages:
   - "."
 overrides:
-  "@blockrun/clawrouter": 0.12.317
+  "@blockrun/clawrouter": 0.12.338
   # Mirrors the root package.json security pins. This runtime is a SEPARATE pnpm
   # install that electron-builder packages into the app, so the root `overrides`
   # never reach it — @polymarket/builder-relayer-client was still dragging
   # axios 0.27.2 in here long after v0.12.238 fixed it at the root.
   axios: ^1.20.0
   undici: ^8.12.3
-  ws: ^8.21.2
+  ws: ^8.23.0
   brace-expansion: ^5.0.12
   fast-uri: ^3.1.9
   ip-address: 10.7.4
@@ -30,11 +30,14 @@ overrides:
   body-parser: 2.4.0
   # Sole consumer is pi-coding-agent, which only calls minimatch(str, pattern,
   # {nocase}); v11 keeps that API (it drops makeRe/AST/debug).
-  minimatch: 11.0.4
+  minimatch: 11.0.8
+  # Windows batch-file command injection (GHSA, fixed in 7.1.0; 7.1.x tarballs
+  # diffed 2026-12-02: escaping changes only, same sole maintainer).
+  cross-spawn: ^7.1.0
   # Hold fresh transitives to the versions the root lockfile already vetted, or to
   # releases at least 14 days old.
   viem: 2.57.13
   "@preact/signals-core": 1.14.4
 minimumReleaseAgeExclude:
-  - "@blockrun/clawrouter@0.12.317"
-  - minimatch@11.0.4
+  - "@blockrun/clawrouter@0.12.338"
+  - '@blockrun/llm@4.6.3'
