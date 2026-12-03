@@ -4,7 +4,13 @@ import { describe, expect, it } from "vitest";
 
 import { buildImageGenerationProvider } from "./index.js";
 import { PARTNER_SERVICES } from "./partners/registry.js";
-import { IMAGE_MODEL_ALIASES, IMAGE_MODEL_IDS, IMAGE_MODEL_SIZES } from "./proxy.js";
+import { PAYMENT_CHAIN_GATEWAYS } from "./payment-chain.js";
+import {
+  IMAGE_MODEL_ALIASES,
+  IMAGE_MODEL_IDS,
+  IMAGE_MODEL_SIZES,
+  defaultImageEditModel,
+} from "./proxy.js";
 
 /**
  * The OpenClaw image UI sends the picked entry from `provider.models` straight
@@ -84,6 +90,17 @@ describe("/cr-imagegen model aliases", () => {
     expect(IMAGE_MODEL_ALIASES["gpt-image-2.5"]).toBeUndefined();
   });
 
+  it("pins GPT Image 2.6 by full name only — bare flare/sunburst stay on 2.5, which every rail serves", () => {
+    // 2.6 is Base-only (sol.blockrun.ai and arc.blockrun.ai answered 400
+    // "Unknown image model" on 2026-12-02). Moving the bare shorthands would
+    // 400 them on Solana, the default rail for new installs.
+    expect(IMAGE_MODEL_ALIASES["gpt-image-2.6-flare"]).toBe("openai/gpt-image-2.6-flare");
+    expect(IMAGE_MODEL_ALIASES["gpt-image-2.6-sunburst"]).toBe("openai/gpt-image-2.6-sunburst");
+    expect(IMAGE_MODEL_ALIASES["gpt-image-2.6"]).toBeUndefined();
+    expect(IMAGE_MODEL_ALIASES["flare"]).toBe("openai/gpt-image-2.5-flare");
+    expect(IMAGE_MODEL_ALIASES["sunburst"]).toBe("openai/gpt-image-2.5-sunburst");
+  });
+
   it("pins Nano Banana 2 Lite and 2.1 by name, leaving bare banana-2 where it was", () => {
     expect(IMAGE_MODEL_ALIASES["banana-2-lite"]).toBe("google/nano-banana-2-lite");
     expect(IMAGE_MODEL_ALIASES["nano-banana-2-lite"]).toBe("google/nano-banana-2-lite");
@@ -131,5 +148,29 @@ describe("partner registry image generation entry", () => {
 
   it("states the correct model count", () => {
     expect(svc!.shortDescription).toContain(`${IMAGE_MODEL_IDS.length} image models`);
+  });
+});
+
+describe("default image edit model per rail", () => {
+  it("is gpt-image-1 on Base and Arc, which still serve it", () => {
+    expect(defaultImageEditModel(PAYMENT_CHAIN_GATEWAYS.base)).toBe("openai/gpt-image-1");
+    expect(defaultImageEditModel(PAYMENT_CHAIN_GATEWAYS.arc)).toBe("openai/gpt-image-1");
+    expect(defaultImageEditModel("https://api.blockrun.ai")).toBe("openai/gpt-image-1");
+  });
+
+  it("is gpt-image-2 on Solana, which retired gpt-image-1 on 2026-11-24", () => {
+    // sol.blockrun.ai answers 400 "Model openai/gpt-image-1 is not available"
+    // on image2image and generations alike, so a fixed gpt-image-1 default
+    // failed every unpinned edit on the default rail for new installs.
+    expect(defaultImageEditModel(PAYMENT_CHAIN_GATEWAYS.solana)).toBe("openai/gpt-image-2");
+    expect(defaultImageEditModel(`${PAYMENT_CHAIN_GATEWAYS.solana}/`)).toBe("openai/gpt-image-2");
+  });
+
+  it("is always an id the gateway can price and accepts a mask", () => {
+    for (const base of Object.values(PAYMENT_CHAIN_GATEWAYS)) {
+      const id = defaultImageEditModel(base);
+      expect(IMAGE_MODEL_IDS).toContain(id);
+      expect(id.startsWith("openai/")).toBe(true); // masks are OpenAI-only upstream
+    }
   });
 });

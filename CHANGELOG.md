@@ -4,6 +4,40 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.339 — December 2, 2026
+
+### Fixed
+
+- **Image edits on Solana no longer fail by default.** `sol.blockrun.ai`
+  retired `openai/gpt-image-1` on 2026-11-24 and answers 400 "not available",
+  but `/v1/images/image2image`, the `image_edit` tool and `/img2img` still sent
+  it when the caller named no model — so every unpinned edit on the default
+  rail for new installs failed. The default is now chosen per rail:
+  `openai/gpt-image-2` on Solana (the cheapest model it edits with that also
+  takes a `mask`), `openai/gpt-image-1` on Base, Arc and the API-key rail.
+  Help text and tool descriptions mark gpt-image-1 as Base/Arc only.
+
+### Added
+
+- **GPT Image 2.6 Flare and Sunburst** (`openai/gpt-image-2.6-flare`,
+  `openai/gpt-image-2.6-sunburst`), which blockrun began serving on
+  2026-12-01, at the 2.5 price: $0.28 at 1024×1024, $0.56 at 1536×1024 and
+  1024×1536. Sunburst edits; Flare does not. 16 image models now.
+  **Base only for now**: the Solana and Arc gateways answer 400 "Unknown image
+  model" for both (live-probed 2026-12-02), so they are explicit pins
+  (`gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`) and the bare `flare` /
+  `sunburst` shorthands stay on 2.5, which every rail serves.
+
+### Changed
+
+- Brand numbers refreshed from blockrun.ai/brand/numbers.json: 91 chat models
+  (Gemini 2.5 Pro and Flash retired 2026-12-01) and 16 image models. The
+  weekly brand-sync job cannot land a refresh on its own: main is protected
+  and GitHub Actions may not open pull requests on this repo, so seven of its
+  runs since 2026-08-31 left a `brand-sync/*` branch and no PR.
+
+---
+
 ## v0.12.338 — December 2, 2026
 
 ### Fixed

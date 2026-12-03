@@ -2,11 +2,11 @@
   "$schema": "https://blockrun.ai/brand/numbers.schema.json",
   "version": 1,
   "models": {
-    "chatVisible": 93,
+    "chatVisible": 91,
     "totalVisible": 121,
     "free": 8,
     "freeWithheld": 30,
-    "image": 14,
+    "image": 16,
     "video": 7,
     "music": 1,
     "speech": 5,
@@ -21,10 +21,10 @@
     "aliases": 313
   },
   "mcp": {
-    "tools": 19,
-    "contextTokens": 12767,
-    "contextTokensTrading": 5270,
-    "contextCutPct": 59
+    "tools": 21,
+    "contextTokens": 15276,
+    "contextTokensTrading": 5871,
+    "contextCutPct": 62
   },
   "chains": {
     "rpc": 40

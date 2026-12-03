@@ -2074,6 +2074,19 @@ const IMAGE_PRICING: Record<string, { default: number; sizes?: Record<string, nu
     default: 0.28,
     sizes: { "1024x1024": 0.28, "1536x1024": 0.56, "1024x1536": 0.56 },
   },
+  // GPT Image 2.6 (blockrun a85f4576, 2026-12-01): same token rates upstream,
+  // same flat price as 2.5. Sunburst edits, Flare does not. Live-probed
+  // 2026-12-02: Base quotes $0.28 / $0.56; sol.blockrun.ai and arc.blockrun.ai
+  // answer 400 "Unknown image model" — Base (and the API-key rail) only, so the
+  // bare `flare` / `sunburst` shorthands stay on 2.5, which every rail serves.
+  "openai/gpt-image-2.6-flare": {
+    default: 0.28,
+    sizes: { "1024x1024": 0.28, "1536x1024": 0.56, "1024x1536": 0.56 },
+  },
+  "openai/gpt-image-2.6-sunburst": {
+    default: 0.28,
+    sizes: { "1024x1024": 0.28, "1536x1024": 0.56, "1024x1536": 0.56 },
+  },
   "bytedance/seedream-5-pro": {
     default: 0.045,
     // Full size list live-probed 2026-08-23 (gateway 402 quotes, base price):
@@ -2144,6 +2157,21 @@ export const IMAGE_MODEL_SIZES: readonly string[] = Object.freeze(
 );
 
 /**
+ * The edit model `/v1/images/image2image` and `/img2img` use when the caller
+ * names none. gpt-image-1 is the cheapest edit model ($0.02) and Base and Arc
+ * still serve it, but sol.blockrun.ai retired it on 2026-11-24 (blockrun-sol
+ * #680) and answers 400 "not available" — and Solana is the default rail for
+ * new installs, so the old fixed default failed every unpinned edit there.
+ * On Solana the default is gpt-image-2: the cheapest model that gateway still
+ * edits with that also takes a `mask`, so inpainting requests keep working.
+ */
+export function defaultImageEditModel(apiBase: string): string {
+  return apiBase.replace(/\/+$/, "") === PAYMENT_CHAIN_GATEWAYS.solana
+    ? "openai/gpt-image-2"
+    : "openai/gpt-image-1";
+}
+
+/**
  * Shorthand → full-id aliases for the `/cr-imagegen` chat command. Module-scope
  * and exported so tests can pin every target against IMAGE_MODEL_IDS — an alias
  * pointing at a delisted id is the same guaranteed-400 drift class the picker
@@ -2158,12 +2186,16 @@ export const IMAGE_MODEL_ALIASES: Record<string, string> = Object.freeze({
   "gpt-image": "openai/gpt-image-1",
   "gpt-image-1": "openai/gpt-image-1",
   "gpt-image-2": "openai/gpt-image-2",
-  // No bare `gpt-image-2.5`: Flare and Sunburst are different models at the
-  // same price, and neither is the obvious default.
+  // No bare `gpt-image-2.5` / `gpt-image-2.6`: Flare and Sunburst are
+  // different models at the same price, and neither is the obvious default.
+  // Bare `flare` / `sunburst` stay on 2.5: 2.6 is Base-only (see IMAGE_PRICING),
+  // and Solana is the default rail for new installs.
   "gpt-image-2.5-flare": "openai/gpt-image-2.5-flare",
   flare: "openai/gpt-image-2.5-flare",
   "gpt-image-2.5-sunburst": "openai/gpt-image-2.5-sunburst",
   sunburst: "openai/gpt-image-2.5-sunburst",
+  "gpt-image-2.6-flare": "openai/gpt-image-2.6-flare",
+  "gpt-image-2.6-sunburst": "openai/gpt-image-2.6-sunburst",
   seedream: "bytedance/seedream-5-pro",
   banana: "google/nano-banana",
   "nano-banana": "google/nano-banana",
@@ -4235,7 +4267,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
         // Resolve image/mask fields: file paths and URLs → data URIs
         let reqBody: string;
         // eslint-disable-next-line no-useless-assignment -- reassigned in try, used after catch
-        let img2imgModel = "openai/gpt-image-1";
+        let img2imgModel = defaultImageEditModel(apiBase);
         // eslint-disable-next-line no-useless-assignment -- reassigned in try, used after catch
         let img2imgCost = 0;
         try {
@@ -4269,7 +4301,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             }
           }
           // Default model if not specified
-          if (!parsed.model) parsed.model = "openai/gpt-image-1";
+          if (!parsed.model) parsed.model = defaultImageEditModel(apiBase);
           img2imgModel = parsed.model;
           img2imgCost = estimateImageCost(img2imgModel, parsed.size, parsed.n || 1);
           reqBody = JSON.stringify(parsed);
@@ -5754,10 +5786,12 @@ async function proxyRequest(
             "  banana-2-lite     Google Nano Banana 2 Lite — $0.05/image",
             "  banana-2.1        Google Nano Banana 2.1 — $0.07/image",
             "  banana-pro        Google Gemini Pro — $0.10/image (up to 4K)",
-            "  gpt-image         OpenAI GPT Image 1 — $0.02/image",
+            "  gpt-image         OpenAI GPT Image 1 — $0.02/image (Base/Arc only)",
             "  gpt-image-2       OpenAI GPT Image 2 — $0.06/image",
             "  flare             OpenAI GPT Image 2.5 Flare (fast) — $0.28/image",
             "  sunburst          OpenAI GPT Image 2.5 Sunburst (precision) — $0.28/image",
+            "  gpt-image-2.6-flare     GPT Image 2.6 Flare — $0.28/image (Base only)",
+            "  gpt-image-2.6-sunburst  GPT Image 2.6 Sunburst — $0.28/image (Base only)",
             "  seedream          ByteDance Seedream 5 Pro — $0.045/image",
             "  grok-imagine      xAI Grok Imagine — $0.02/image",
             "  grok-imagine-2    xAI Grok Imagine 2.0 — $0.04/image",
@@ -6040,7 +6074,7 @@ async function proxyRequest(
       if (lastContent.startsWith("/img2img")) {
         const imgArgs = lastContent.slice("/img2img".length).trim();
 
-        let img2imgModel = "openai/gpt-image-1";
+        let img2imgModel = defaultImageEditModel(apiBase);
         let img2imgSize = "1024x1024";
         let imagePath: string | null = null;
         let maskPath: string | null = null;
@@ -6075,6 +6109,7 @@ async function proxyRequest(
             "gpt-image-2": "openai/gpt-image-2",
             sunburst: "openai/gpt-image-2.5-sunburst",
             "gpt-image-2.5-sunburst": "openai/gpt-image-2.5-sunburst",
+            "gpt-image-2.6-sunburst": "openai/gpt-image-2.6-sunburst",
             "nano-banana": "google/nano-banana",
             "banana-2": "google/nano-banana-2",
             "banana-2-lite": "google/nano-banana-2-lite",
@@ -6091,13 +6126,14 @@ async function proxyRequest(
           "Options:",
           "  --image <path>   Source image path (required)",
           "  --mask <path>    Mask image path (optional, white = area to edit)",
-          "  --model <model>  Model (default: gpt-image-1)",
+          `  --model <model>  Model (default: ${defaultImageEditModel(apiBase).replace(/^openai\//, "")})`,
           "  --size <WxH>     Output size (default: 1024x1024)",
           "",
           "Models:",
-          "  gpt-image-1      OpenAI GPT Image 1 — $0.02/image",
+          "  gpt-image-1      OpenAI GPT Image 1 — $0.02/image (Base/Arc only)",
           "  gpt-image-2      OpenAI GPT Image 2 — $0.06/image",
           "  sunburst         OpenAI GPT Image 2.5 Sunburst (precision edits) — $0.28/image",
+          "  gpt-image-2.6-sunburst  GPT Image 2.6 Sunburst — $0.28/image (Base only)",
           "  nano-banana      Google Gemini Flash — $0.05/image (no --mask)",
           "  banana-2         Google Nano Banana 2 — $0.09/image (no --mask)",
           "  banana-2-lite    Google Nano Banana 2 Lite — $0.05/image (no --mask)",
