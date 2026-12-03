@@ -40,4 +40,4 @@ overrides:
   "@preact/signals-core": 1.14.4
 minimumReleaseAgeExclude:
   - "@blockrun/clawrouter@0.12.338"
-  - '@blockrun/llm@4.6.3'
+  - "@blockrun/llm@4.6.3"
