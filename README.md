@@ -331,26 +331,26 @@ Generate images directly from chat with `/cr-imagegen`:
 
 Live per-model prices: [blockrun.ai/pricing](https://blockrun.ai/pricing) (agents: `GET https://blockrun.ai/api/v1/models`). Prices are not copied here, so this page never goes stale on a reprice.
 
-| Model                        | Provider                        | Max Size  |
-| ---------------------------- | ------------------------------- | --------- |
-| `nano-banana`                | Google Gemini Flash             | 1024x1024 |
-| `banana-2`                   | Google Nano Banana 2            | 1024x1024 |
-| `banana-2-lite`              | Google Nano Banana 2 Lite       | 1024x1024 |
-| `banana-2.1`                 | Google Nano Banana 2.1          | 1024x1024 |
-| `banana-pro`                 | Google Gemini Pro               | 4096x4096 |
-| `gpt-image`                  | OpenAI GPT Image 1 ¹            | 1536x1024 |
-| `gpt-image-2`                | OpenAI GPT Image 2              | 1536x1024 |
-| `flare`                      | OpenAI GPT Image 2.5 Flare      | 1536x1024 |
-| `sunburst`                   | OpenAI GPT Image 2.5 Sunburst   | 1536x1024 |
-| `gpt-image-2.6-flare`        | OpenAI GPT Image 2.6 Flare ²    | 1536x1024 |
-| `gpt-image-2.6-sunburst`     | OpenAI GPT Image 2.6 Sunburst ² | 1536x1024 |
-| `seedream`                   | ByteDance Seedream 5            | 2848x1600 |
-| `xai/grok-imagine-image`     | xAI Grok Imagine                | 1024x1024 |
-| `grok-imagine-2`             | xAI Grok Imagine 2.0            | 1024x1024 |
-| `xai/grok-imagine-image-pro` | xAI Grok Imagine Pro            | 1024x1024 |
-| `zai/cogview-4`              | Zhipu CogView-4                 | 1440x1440 |
+| Model                        | Provider                      | Max Size  |
+| ---------------------------- | ----------------------------- | --------- |
+| `nano-banana`                | Google Gemini Flash           | 1024x1024 |
+| `banana-2`                   | Google Nano Banana 2          | 1024x1024 |
+| `banana-2-lite`              | Google Nano Banana 2 Lite     | 1024x1024 |
+| `banana-2.1`                 | Google Nano Banana 2.1        | 1024x1024 |
+| `banana-pro`                 | Google Gemini Pro             | 4096x4096 |
+| `gpt-image`                  | OpenAI GPT Image 1 ¹          | 1536x1024 |
+| `gpt-image-2`                | OpenAI GPT Image 2            | 1536x1024 |
+| `flare`                      | OpenAI GPT Image 2.5 Flare    | 1536x1024 |
+| `sunburst`                   | OpenAI GPT Image 2.5 Sunburst | 1536x1024 |
+| `gpt-image-2.6-flare`        | OpenAI GPT Image 2.6 Flare    | 1536x1024 |
+| `gpt-image-2.6-sunburst`     | OpenAI GPT Image 2.6 Sunburst | 1536x1024 |
+| `seedream`                   | ByteDance Seedream 5          | 2848x1600 |
+| `xai/grok-imagine-image`     | xAI Grok Imagine              | 1024x1024 |
+| `grok-imagine-2`             | xAI Grok Imagine 2.0          | 1024x1024 |
+| `xai/grok-imagine-image-pro` | xAI Grok Imagine Pro          | 1024x1024 |
+| `zai/cogview-4`              | Zhipu CogView-4               | 1440x1440 |
 
-¹ Base and Arc only — the Solana gateway retired it. ² Base only for now; Solana and Arc do not serve 2.6 yet.
+¹ Base and Arc only — the Solana gateway retired it.
 
 ## Video Generation
 

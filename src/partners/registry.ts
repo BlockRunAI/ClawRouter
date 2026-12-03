@@ -642,7 +642,7 @@ export const PARTNER_SERVICES: PartnerServiceDefinition[] = [
       "google/nano-banana-2, google/nano-banana-2-lite, google/nano-banana-2.1, " +
       "google/nano-banana-pro (up to 4K), openai/gpt-image-1 (Base/Arc only), " +
       "openai/gpt-image-2, openai/gpt-image-2.5-flare, openai/gpt-image-2.5-sunburst, " +
-      "openai/gpt-image-2.6-flare and openai/gpt-image-2.6-sunburst (Base only), " +
+      "openai/gpt-image-2.6-flare, openai/gpt-image-2.6-sunburst, " +
       "bytedance/seedream-5-pro, xai/grok-imagine-image, xai/grok-imagine-image-2.0, " +
       "xai/grok-imagine-image-pro, zai/cogview-4. " +
       "Returns a local http://localhost:8402/images/<file>.png URL.",
@@ -696,7 +696,7 @@ export const PARTNER_SERVICES: PartnerServiceDefinition[] = [
     description:
       "Edit or re-style an existing image. Models: openai/gpt-image-1 (default on Base/Arc), " +
       "openai/gpt-image-2 (default on Solana), openai/gpt-image-2.5-sunburst, " +
-      "openai/gpt-image-2.6-sunburst (Base only), google/nano-banana, " +
+      "openai/gpt-image-2.6-sunburst, google/nano-banana, " +
       "google/nano-banana-2, google/nano-banana-2-lite, google/nano-banana-2.1, " +
       "google/nano-banana-pro. " +
       "Supply `image` as a data URI, https URL, or local file path; optional `mask` for " +

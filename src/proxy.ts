@@ -2076,9 +2076,8 @@ const IMAGE_PRICING: Record<string, { default: number; sizes?: Record<string, nu
   },
   // GPT Image 2.6 (blockrun a85f4576, 2026-12-01): same token rates upstream,
   // same flat price as 2.5. Sunburst edits, Flare does not. Live-probed
-  // 2026-12-02: Base quotes $0.28 / $0.56; sol.blockrun.ai and arc.blockrun.ai
-  // answer 400 "Unknown image model" — Base (and the API-key rail) only, so the
-  // bare `flare` / `sunburst` shorthands stay on 2.5, which every rail serves.
+  // 2026-12-03 on all three wallet gateways (Base, blockrun-sol #701,
+  // blockrun-arc #113): $0.28 / $0.56.
   "openai/gpt-image-2.6-flare": {
     default: 0.28,
     sizes: { "1024x1024": 0.28, "1536x1024": 0.56, "1024x1536": 0.56 },
@@ -2200,8 +2199,8 @@ export const IMAGE_MODEL_ALIASES: Record<string, string> = Object.freeze({
   "gpt-image-2": "openai/gpt-image-2",
   // No bare `gpt-image-2.5` / `gpt-image-2.6`: Flare and Sunburst are
   // different models at the same price, and neither is the obvious default.
-  // Bare `flare` / `sunburst` stay on 2.5: 2.6 is Base-only (see IMAGE_PRICING),
-  // and Solana is the default rail for new installs.
+  // Bare `flare` / `sunburst` stay on 2.5 — 2.6 is a pin by full name, so no
+  // existing caller's model changes under them.
   "gpt-image-2.5-flare": "openai/gpt-image-2.5-flare",
   flare: "openai/gpt-image-2.5-flare",
   "gpt-image-2.5-sunburst": "openai/gpt-image-2.5-sunburst",
@@ -5913,8 +5912,8 @@ async function proxyRequest(
             "  gpt-image-2       OpenAI GPT Image 2 — $0.06/image",
             "  flare             OpenAI GPT Image 2.5 Flare (fast) — $0.28/image",
             "  sunburst          OpenAI GPT Image 2.5 Sunburst (precision) — $0.28/image",
-            "  gpt-image-2.6-flare     GPT Image 2.6 Flare — $0.28/image (Base only)",
-            "  gpt-image-2.6-sunburst  GPT Image 2.6 Sunburst — $0.28/image (Base only)",
+            "  gpt-image-2.6-flare     GPT Image 2.6 Flare — $0.28/image",
+            "  gpt-image-2.6-sunburst  GPT Image 2.6 Sunburst — $0.28/image",
             "  seedream          ByteDance Seedream 5 Pro — $0.045/image",
             "  grok-imagine      xAI Grok Imagine — $0.02/image",
             "  grok-imagine-2    xAI Grok Imagine 2.0 — $0.04/image",
@@ -6206,7 +6205,7 @@ async function proxyRequest(
           "  gpt-image-1      OpenAI GPT Image 1 — $0.02/image (Base/Arc/API key; not Solana)",
           "  gpt-image-2      OpenAI GPT Image 2 — $0.06/image",
           "  sunburst         OpenAI GPT Image 2.5 Sunburst (precision edits) — $0.28/image",
-          "  gpt-image-2.6-sunburst  GPT Image 2.6 Sunburst — $0.28/image (Base only)",
+          "  gpt-image-2.6-sunburst  GPT Image 2.6 Sunburst — $0.28/image",
           "  nano-banana      Google Gemini Flash — $0.05/image (no --mask)",
           "  banana-2         Google Nano Banana 2 — $0.09/image (no --mask)",
           "  banana-2-lite    Google Nano Banana 2 Lite — $0.05/image (no --mask)",

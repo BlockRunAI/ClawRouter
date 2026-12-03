@@ -90,10 +90,9 @@ describe("/cr-imagegen model aliases", () => {
     expect(IMAGE_MODEL_ALIASES["gpt-image-2.5"]).toBeUndefined();
   });
 
-  it("pins GPT Image 2.6 by full name only — bare flare/sunburst stay on 2.5, which every rail serves", () => {
-    // 2.6 is Base-only (sol.blockrun.ai and arc.blockrun.ai answered 400
-    // "Unknown image model" on 2026-12-02). Moving the bare shorthands would
-    // 400 them on Solana, the default rail for new installs.
+  it("pins GPT Image 2.6 by full name only — bare flare/sunburst stay on 2.5", () => {
+    // A new model is a pin by full name; the bare shorthands keep pointing
+    // where existing callers expect.
     expect(IMAGE_MODEL_ALIASES["gpt-image-2.6-flare"]).toBe("openai/gpt-image-2.6-flare");
     expect(IMAGE_MODEL_ALIASES["gpt-image-2.6-sunburst"]).toBe("openai/gpt-image-2.6-sunburst");
     expect(IMAGE_MODEL_ALIASES["gpt-image-2.6"]).toBeUndefined();
