@@ -2074,6 +2074,19 @@ const IMAGE_PRICING: Record<string, { default: number; sizes?: Record<string, nu
     default: 0.28,
     sizes: { "1024x1024": 0.28, "1536x1024": 0.56, "1024x1536": 0.56 },
   },
+  // GPT Image 2.6 (blockrun a85f4576, 2026-12-01): same token rates upstream,
+  // same flat price as 2.5. Sunburst edits, Flare does not. Live-probed
+  // 2026-12-02: Base quotes $0.28 / $0.56; sol.blockrun.ai and arc.blockrun.ai
+  // answer 400 "Unknown image model" — Base (and the API-key rail) only, so the
+  // bare `flare` / `sunburst` shorthands stay on 2.5, which every rail serves.
+  "openai/gpt-image-2.6-flare": {
+    default: 0.28,
+    sizes: { "1024x1024": 0.28, "1536x1024": 0.56, "1024x1536": 0.56 },
+  },
+  "openai/gpt-image-2.6-sunburst": {
+    default: 0.28,
+    sizes: { "1024x1024": 0.28, "1536x1024": 0.56, "1024x1536": 0.56 },
+  },
   "bytedance/seedream-5-pro": {
     default: 0.045,
     // Full size list live-probed 2026-08-23 (gateway 402 quotes, base price):
@@ -2144,6 +2157,33 @@ export const IMAGE_MODEL_SIZES: readonly string[] = Object.freeze(
 );
 
 /**
+ * The edit model `/v1/images/image2image` and `/img2img` use when the caller
+ * names none. gpt-image-1 is the cheapest edit model ($0.02) and Base and Arc
+ * still serve it, but sol.blockrun.ai retired it on 2026-11-24 (blockrun-sol
+ * #680) and answers 400 "not available" — and Solana is the default rail for
+ * new installs, so the old fixed default failed every unpinned edit there.
+ * On Solana the default is gpt-image-2: the cheapest model that gateway still
+ * edits with that also takes a `mask`, so inpainting requests keep working.
+ */
+export function defaultImageEditModel(apiBase: string): string {
+  return isSameGateway(apiBase, PAYMENT_CHAIN_GATEWAYS.solana)
+    ? "openai/gpt-image-2"
+    : "openai/gpt-image-1";
+}
+
+/** Same origin and path, however spelled (`:443`, trailing slash, case of the host). */
+function isSameGateway(a: string, b: string): boolean {
+  try {
+    const x = new URL(a);
+    const y = new URL(b);
+    const path = (u: URL) => u.pathname.replace(/\/+$/, "");
+    return x.origin === y.origin && path(x) === path(y);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Shorthand → full-id aliases for the `/cr-imagegen` chat command. Module-scope
  * and exported so tests can pin every target against IMAGE_MODEL_IDS — an alias
  * pointing at a delisted id is the same guaranteed-400 drift class the picker
@@ -2158,12 +2198,16 @@ export const IMAGE_MODEL_ALIASES: Record<string, string> = Object.freeze({
   "gpt-image": "openai/gpt-image-1",
   "gpt-image-1": "openai/gpt-image-1",
   "gpt-image-2": "openai/gpt-image-2",
-  // No bare `gpt-image-2.5`: Flare and Sunburst are different models at the
-  // same price, and neither is the obvious default.
+  // No bare `gpt-image-2.5` / `gpt-image-2.6`: Flare and Sunburst are
+  // different models at the same price, and neither is the obvious default.
+  // Bare `flare` / `sunburst` stay on 2.5: 2.6 is Base-only (see IMAGE_PRICING),
+  // and Solana is the default rail for new installs.
   "gpt-image-2.5-flare": "openai/gpt-image-2.5-flare",
   flare: "openai/gpt-image-2.5-flare",
   "gpt-image-2.5-sunburst": "openai/gpt-image-2.5-sunburst",
   sunburst: "openai/gpt-image-2.5-sunburst",
+  "gpt-image-2.6-flare": "openai/gpt-image-2.6-flare",
+  "gpt-image-2.6-sunburst": "openai/gpt-image-2.6-sunburst",
   seedream: "bytedance/seedream-5-pro",
   banana: "google/nano-banana",
   "nano-banana": "google/nano-banana",
@@ -2382,6 +2426,137 @@ function gatewayRemainingCreditUsd(response: Response | undefined): number | und
   const value = Number(trimmed);
   if (!Number.isFinite(value) || value < 0) return undefined;
   return value;
+}
+
+/** An OpenAI-shaped image response, or the 202 job envelope the gateway sends instead. */
+type ImageJobBody = {
+  created?: number;
+  data?: Array<{ url?: string; revised_prompt?: string }>;
+  id?: string;
+  poll_url?: string;
+  status?: string;
+  error?: string | { message?: string };
+};
+
+/** How an async image job ended; each caller words its own response. */
+type ImageJobOutcome =
+  | { kind: "done"; body: ImageJobBody; response?: Response }
+  | { kind: "aborted" }
+  | { kind: "upstream"; status: number; text: string }
+  | { kind: "failed"; details: string }
+  | { kind: "timeout"; id: string };
+
+/** The upstream's reason a job failed, or a generic one naming the job. */
+function jobErrorText(body: ImageJobBody, label: string): string {
+  const err = body.error;
+  const details = typeof err === "string" ? err : err?.message;
+  return details ?? `Upstream ${label.toLowerCase()} failed`;
+}
+
+/**
+ * Finish an image job the gateway detached past its 30s inline window.
+ *
+ * Both `/v1/images/generations` and `/v1/images/image2image` answer a slow model
+ * (gpt-image-2, the 2.5/2.6 Sunbursts on a hard edit) with 202 + `{ id,
+ * poll_url }` and settle on the first `completed` poll. Rail-agnostic: `payFetch`
+ * re-signs an x402 payment per poll on the wallet rail and attaches the bearer
+ * key on the API-key rail. (The HTTP endpoints run `pollApiKeyJob` first on the
+ * API-key rail, which hands back a finished body, so this is then a no-op.) A
+ * body that is not a job envelope is returned as-is, so fast models pass
+ * straight through. Shared by both HTTP image endpoints and both chat commands. Polls every 3s for ~5min — the server's
+ * authorization window is 10min — and stops the moment the client goes away,
+ * since a `completed` poll is what settles the payment.
+ */
+async function completeImageJob(
+  body: ImageJobBody,
+  payFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+  apiBase: string,
+  signal: AbortSignal,
+  label: string,
+  keepAlive?: () => void,
+): Promise<ImageJobOutcome> {
+  // A finished-but-failed job (the API-key poller hands those back as-is) is a
+  // failure, not a fast-path success with no image in it.
+  if (body.status === "failed") return { kind: "failed", details: jobErrorText(body, label) };
+  if (!body.poll_url || !body.id || body.data?.length) return { kind: "done", body };
+  // Resolved against the gateway base, so `/v1/…`, `v1/…` and an absolute
+  // same-origin URL all land on the gateway; anything else is refused below.
+  const pollUrl = assertGatewayPollUrl(
+    new URL(body.poll_url, `${apiBase.replace(/\/+$/, "")}/`).href,
+    apiBase,
+  );
+  console.log(
+    `[ClawRouter] ${label} job submitted (id=${body.id}), polling upstream — typical 30–120s...`,
+  );
+  const pollDeadline = Date.now() + 300_000;
+  const pollInterval = 3_000;
+  // Small initial delay so upstream has a chance to make progress.
+  await new Promise((r) => setTimeout(r, 2_000));
+  while (Date.now() < pollDeadline) {
+    if (signal.aborted) {
+      console.log(`[ClawRouter] Client disconnected — abandoning ${label} poll (id=${body.id})`);
+      return { kind: "aborted" };
+    }
+    // The downstream socket idles out after 300s with nothing written to it,
+    // which is about as long as this loop can run; re-arm it each poll.
+    keepAlive?.();
+    const pollResp = await payFetch(pollUrl, {
+      method: "GET",
+      headers: { "user-agent": USER_AGENT },
+      signal,
+    });
+    const pollText = await pollResp.text();
+    let pollBody: ImageJobBody;
+    try {
+      pollBody = JSON.parse(pollText) as ImageJobBody;
+    } catch {
+      return {
+        kind: "failed",
+        details: `Non-JSON poll response (${pollResp.status}): ${pollText.slice(0, 200)}`,
+      };
+    }
+    if (
+      pollResp.status === 202 ||
+      pollBody.status === "queued" ||
+      pollBody.status === "in_progress"
+    ) {
+      await new Promise((r) => setTimeout(r, pollInterval));
+      continue;
+    }
+    if (pollBody.status === "failed") {
+      return { kind: "failed", details: jobErrorText(pollBody, label) };
+    }
+    if (!pollResp.ok) return { kind: "upstream", status: pollResp.status, text: pollText };
+    // `completed`, or OK with no recognized status — hand it through.
+    return { kind: "done", body: pollBody, response: pollResp };
+  }
+  return { kind: "timeout", id: body.id };
+}
+
+/**
+ * The chat commands' wording for an image job that did not finish: undefined
+ * when it did. `aborted` is handled by the caller (nobody is left to tell).
+ */
+function imageJobFailureText(outcome: ImageJobOutcome, label: string): string | undefined {
+  switch (outcome.kind) {
+    case "done":
+    case "aborted":
+      return undefined;
+    case "failed":
+      return outcome.details;
+    case "timeout":
+      return `${label} timed out after 5 minutes — the job may still complete upstream.`;
+    case "upstream": {
+      try {
+        const err = (JSON.parse(outcome.text) as { error?: string | { message?: string } }).error;
+        const msg = typeof err === "string" ? err : err?.message;
+        if (msg) return msg;
+      } catch {
+        /* not JSON — fall through to the status */
+      }
+      return `Upstream ${label.toLowerCase()} failed (HTTP ${outcome.status})`;
+    }
+  }
 }
 
 /**
@@ -4044,13 +4219,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             res.end(text);
             return;
           }
-          let result: {
-            created?: number;
-            data?: Array<{ url?: string; revised_prompt?: string }>;
-            id?: string;
-            poll_url?: string;
-            status?: string;
-          };
+          let result: ImageJobBody;
           try {
             result = JSON.parse(text);
           } catch {
@@ -4061,88 +4230,39 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
 
           // Step 2: slow path — BlockRun returned 202 + poll_url (slow model > 30s
           // inline window). Poll upstream until completed; client sees a single
-          // blocking POST. Mirrors the video polling loop below.
-          if (result.poll_url && result.id && !result.data?.length) {
-            const apiOrigin = new URL(apiBase).origin;
-            const pollUrl = assertGatewayPollUrl(
-              result.poll_url.startsWith("http")
-                ? result.poll_url
-                : `${apiOrigin}${result.poll_url}`,
-              apiBase,
-            );
-            console.log(
-              `[ClawRouter] Image job submitted (id=${result.id}), polling upstream — typical 30–120s...`,
-            );
-            // Poll every 3s, bail after ~5min total. Server auth window is 10min.
-            const pollDeadline = Date.now() + 300_000;
-            const pollInterval = 3_000;
-            // Small initial delay so upstream has a chance to make progress.
-            await new Promise((r) => setTimeout(r, 2_000));
-            let pollError: string | undefined;
-            let completed = false;
-            while (Date.now() < pollDeadline) {
-              if (clientAbort.signal.aborted) {
-                console.log(
-                  `[ClawRouter] Client disconnected — abandoning image poll (id=${result.id})`,
-                );
-                return;
-              }
-              const pollResp = await payFetch(pollUrl, {
-                method: "GET",
-                headers: { "user-agent": USER_AGENT },
-                signal: clientAbort.signal,
-              });
-              const pollText = await pollResp.text();
-              let pollBody: typeof result & { error?: string } = {};
-              try {
-                pollBody = JSON.parse(pollText);
-              } catch {
-                pollError = `Non-JSON poll response (${pollResp.status}): ${pollText.slice(0, 200)}`;
-                break;
-              }
-              if (
-                pollResp.status === 202 ||
-                pollBody.status === "queued" ||
-                pollBody.status === "in_progress"
-              ) {
-                await new Promise((r) => setTimeout(r, pollInterval));
-                continue;
-              }
-              if (pollBody.status === "failed") {
-                pollError = pollBody.error ?? "Upstream image generation failed";
-                break;
-              }
-              if (pollResp.ok && pollBody.status === "completed") {
-                result = pollBody;
-                completed = true;
-                break;
-              }
-              if (!pollResp.ok) {
-                res.writeHead(pollResp.status, { "Content-Type": "application/json" });
-                res.end(pollText);
-                return;
-              }
-              // OK but no recognized status — hand through.
-              result = pollBody;
-              completed = true;
-              break;
-            }
-            if (pollError) {
-              res.writeHead(502, { "Content-Type": "application/json" });
-              res.end(JSON.stringify({ error: "Image generation failed", details: pollError }));
-              return;
-            }
-            if (!completed) {
-              res.writeHead(504, { "Content-Type": "application/json" });
-              res.end(
-                JSON.stringify({
-                  error: "Image generation timed out",
-                  details: `Upstream did not complete within 5 minutes (job id=${result.id}). No payment has been settled.`,
-                }),
-              );
-              return;
-            }
+          // blocking POST.
+          const imgJob = await completeImageJob(
+            result,
+            payFetch,
+            apiBase,
+            clientAbort.signal,
+            "Image generation",
+            () => req.socket.setTimeout(300_000),
+          );
+          if (imgJob.kind === "aborted") return;
+          if (imgJob.kind === "upstream") {
+            res.writeHead(imgJob.status, { "Content-Type": "application/json" });
+            res.end(imgJob.text);
+            return;
           }
+          if (imgJob.kind === "failed") {
+            res.writeHead(502, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Image generation failed", details: imgJob.details }));
+            return;
+          }
+          if (imgJob.kind === "timeout") {
+            res.writeHead(504, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: "Image generation timed out",
+                details: `Upstream did not complete within 5 minutes (job id=${imgJob.id}). No payment has been settled.`,
+              }),
+            );
+            return;
+          }
+          result = imgJob.body;
+          // The poll that completed the job is the one that settled it.
+          const imgSettled = imgJob.response ?? upstream;
 
           // Step 3: save images to ~/.openclaw/blockrun/images/ and replace with localhost URLs
           // Handles both base64 data URIs (Google) and HTTP URLs (DALL-E 3, gpt-image-2)
@@ -4185,7 +4305,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           }
           // Log image generation usage with actual x402 payment (previously missing entirely)
           const imgActualCost = settledMediaCostUsd(
-            upstream,
+            imgSettled,
             result,
             paymentStore.getStore()?.amountUsd,
             imgCost,
@@ -4235,7 +4355,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
         // Resolve image/mask fields: file paths and URLs → data URIs
         let reqBody: string;
         // eslint-disable-next-line no-useless-assignment -- reassigned in try, used after catch
-        let img2imgModel = "openai/gpt-image-1";
+        let img2imgModel = defaultImageEditModel(apiBase);
         // eslint-disable-next-line no-useless-assignment -- reassigned in try, used after catch
         let img2imgCost = 0;
         try {
@@ -4269,7 +4389,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             }
           }
           // Default model if not specified
-          if (!parsed.model) parsed.model = "openai/gpt-image-1";
+          if (!parsed.model) parsed.model = defaultImageEditModel(apiBase);
           img2imgModel = parsed.model;
           img2imgCost = estimateImageCost(img2imgModel, parsed.size, parsed.n || 1);
           reqBody = JSON.stringify(parsed);
@@ -4303,7 +4423,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             res.end(text);
             return;
           }
-          let result: { created?: number; data?: Array<{ url?: string; revised_prompt?: string }> };
+          let result: ImageJobBody;
           try {
             result = JSON.parse(text);
           } catch {
@@ -4311,6 +4431,41 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             res.end(text);
             return;
           }
+          // Wallet rail: an edit past the 30s inline window comes back 202 +
+          // poll_url (gpt-image-2 — the Solana default — and the Sunbursts on a
+          // hard edit). `Response.ok` is true for 202, so without this the job
+          // envelope went back as a 200 with no image in it.
+          const editJob = await completeImageJob(
+            result,
+            payFetch,
+            apiBase,
+            clientAbort.signal,
+            "Image edit",
+            () => req.socket.setTimeout(300_000),
+          );
+          if (editJob.kind === "aborted") return;
+          if (editJob.kind === "upstream") {
+            res.writeHead(editJob.status, { "Content-Type": "application/json" });
+            res.end(editJob.text);
+            return;
+          }
+          if (editJob.kind === "failed") {
+            res.writeHead(502, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Image editing failed", details: editJob.details }));
+            return;
+          }
+          if (editJob.kind === "timeout") {
+            res.writeHead(504, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: "Image editing timed out",
+                details: `Upstream did not complete within 5 minutes (job id=${editJob.id}). No payment has been settled.`,
+              }),
+            );
+            return;
+          }
+          result = editJob.body;
+          const editSettled = editJob.response ?? upstream;
           // Save images to ~/.openclaw/blockrun/images/ and replace with localhost URLs
           // Handles both base64 data URIs (Google) and HTTP URLs (DALL-E 3)
           if (result.data?.length) {
@@ -4352,7 +4507,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           }
           // Log image editing usage with actual x402 payment (previously missing entirely)
           const img2imgActualCost = settledMediaCostUsd(
-            upstream,
+            editSettled,
             result,
             paymentStore.getStore()?.amountUsd,
             img2imgCost,
@@ -5754,10 +5909,12 @@ async function proxyRequest(
             "  banana-2-lite     Google Nano Banana 2 Lite — $0.05/image",
             "  banana-2.1        Google Nano Banana 2.1 — $0.07/image",
             "  banana-pro        Google Gemini Pro — $0.10/image (up to 4K)",
-            "  gpt-image         OpenAI GPT Image 1 — $0.02/image",
+            "  gpt-image         OpenAI GPT Image 1 — $0.02/image (Base/Arc/API key; not Solana)",
             "  gpt-image-2       OpenAI GPT Image 2 — $0.06/image",
             "  flare             OpenAI GPT Image 2.5 Flare (fast) — $0.28/image",
             "  sunburst          OpenAI GPT Image 2.5 Sunburst (precision) — $0.28/image",
+            "  gpt-image-2.6-flare     GPT Image 2.6 Flare — $0.28/image (Base only)",
+            "  gpt-image-2.6-sunburst  GPT Image 2.6 Sunburst — $0.28/image (Base only)",
             "  seedream          ByteDance Seedream 5 Pro — $0.045/image",
             "  grok-imagine      xAI Grok Imagine — $0.02/image",
             "  grok-imagine-2    xAI Grok Imagine 2.0 — $0.04/image",
@@ -5852,73 +6009,23 @@ async function proxyRequest(
 
           // Slow path — BlockRun returned 202 + poll_url (model exceeded the
           // 30s inline window, e.g. openai/gpt-image-2). Response.ok is true
-          // for 202 and data[] is absent, so without this branch the paid job
-          // would surface as "returned no results". Mirrors the poll loop in
-          // the /v1/images/generations handler above.
-          if (
-            imageResponse.ok &&
-            imageResult.poll_url &&
-            imageResult.id &&
-            !imageResult.data?.length
-          ) {
-            const apiOrigin = new URL(apiBase).origin;
-            const pollUrl = assertGatewayPollUrl(
-              imageResult.poll_url.startsWith("http")
-                ? imageResult.poll_url
-                : `${apiOrigin}${imageResult.poll_url}`,
+          // for 202 and data[] is absent, so without this the paid job would
+          // surface as "returned no results".
+          let imageSettled = imageResponse;
+          if (imageResponse.ok) {
+            const job = await completeImageJob(
+              imageResult,
+              payFetch,
               apiBase,
+              imagegenAbort.signal,
+              "Image generation",
+              () => req.socket.setTimeout(300_000),
             );
-            console.log(
-              `[ClawRouter] /imagegen job submitted (id=${imageResult.id}), polling upstream — typical 30–120s...`,
-            );
-            // Poll every 3s, bail after ~5min total. Server auth window is 10min.
-            const pollDeadline = Date.now() + 300_000;
-            await new Promise((r) => setTimeout(r, 2_000));
-            let completed = false;
-            while (Date.now() < pollDeadline) {
-              if (imagegenAbort.signal.aborted) {
-                console.log(
-                  `[ClawRouter] Chat client disconnected — abandoning image poll (id=${imageResult.id})`,
-                );
-                return;
-              }
-              const pollResp = await payFetch(pollUrl, {
-                method: "GET",
-                headers: { "user-agent": USER_AGENT },
-                signal: imagegenAbort.signal,
-              });
-              const pollText = await pollResp.text();
-              let pollBody: ImagegenResult = {};
-              try {
-                pollBody = JSON.parse(pollText) as ImagegenResult;
-              } catch {
-                imageFailure = `Non-JSON poll response (${pollResp.status}): ${pollText.slice(0, 200)}`;
-                break;
-              }
-              if (
-                pollResp.status === 202 ||
-                pollBody.status === "queued" ||
-                pollBody.status === "in_progress"
-              ) {
-                await new Promise((r) => setTimeout(r, 3_000));
-                continue;
-              }
-              if (pollBody.status === "failed" || !pollResp.ok) {
-                imageFailure =
-                  typeof pollBody.error === "string"
-                    ? pollBody.error
-                    : ((pollBody.error as { message?: string })?.message ??
-                      `Upstream image generation failed (HTTP ${pollResp.status})`);
-                break;
-              }
-              // completed, or OK with an unrecognized shape — hand through.
-              imageResult = pollBody;
-              completed = true;
-              break;
-            }
-            if (!completed && !imageFailure) {
-              imageFailure =
-                "Image generation timed out after 5 minutes — the job may still complete upstream.";
+            if (job.kind === "aborted") return;
+            imageFailure = imageJobFailureText(job, "Image generation");
+            if (job.kind === "done") {
+              imageResult = job.body as ImagegenResult;
+              imageSettled = job.response ?? imageResponse;
             }
           }
 
@@ -5964,7 +6071,7 @@ async function proxyRequest(
             console.log(`[ClawRouter] /imagegen success: ${images.length} image(s) generated`);
             // Log /imagegen usage with actual x402 payment
             const imagegenActualCost = settledMediaCostUsd(
-              imageResponse,
+              imageSettled,
               imageResult,
               paymentStore.getStore()?.amountUsd,
               estimateImageCost(imageModel, imageSize, 1),
@@ -6040,7 +6147,7 @@ async function proxyRequest(
       if (lastContent.startsWith("/img2img")) {
         const imgArgs = lastContent.slice("/img2img".length).trim();
 
-        let img2imgModel = "openai/gpt-image-1";
+        let img2imgModel = defaultImageEditModel(apiBase);
         let img2imgSize = "1024x1024";
         let imagePath: string | null = null;
         let maskPath: string | null = null;
@@ -6075,6 +6182,7 @@ async function proxyRequest(
             "gpt-image-2": "openai/gpt-image-2",
             sunburst: "openai/gpt-image-2.5-sunburst",
             "gpt-image-2.5-sunburst": "openai/gpt-image-2.5-sunburst",
+            "gpt-image-2.6-sunburst": "openai/gpt-image-2.6-sunburst",
             "nano-banana": "google/nano-banana",
             "banana-2": "google/nano-banana-2",
             "banana-2-lite": "google/nano-banana-2-lite",
@@ -6091,13 +6199,14 @@ async function proxyRequest(
           "Options:",
           "  --image <path>   Source image path (required)",
           "  --mask <path>    Mask image path (optional, white = area to edit)",
-          "  --model <model>  Model (default: gpt-image-1)",
+          `  --model <model>  Model (default: ${defaultImageEditModel(apiBase).replace(/^openai\//, "")})`,
           "  --size <WxH>     Output size (default: 1024x1024)",
           "",
           "Models:",
-          "  gpt-image-1      OpenAI GPT Image 1 — $0.02/image",
+          "  gpt-image-1      OpenAI GPT Image 1 — $0.02/image (Base/Arc/API key; not Solana)",
           "  gpt-image-2      OpenAI GPT Image 2 — $0.06/image",
           "  sunburst         OpenAI GPT Image 2.5 Sunburst (precision edits) — $0.28/image",
+          "  gpt-image-2.6-sunburst  GPT Image 2.6 Sunburst — $0.28/image (Base only)",
           "  nano-banana      Google Gemini Flash — $0.05/image (no --mask)",
           "  banana-2         Google Nano Banana 2 — $0.09/image (no --mask)",
           "  banana-2-lite    Google Nano Banana 2 Lite — $0.05/image (no --mask)",
@@ -6192,14 +6301,41 @@ async function proxyRequest(
             signal: img2imgAbort.signal,
           });
 
-          const img2imgResult = (await img2imgResponse.json()) as {
+          type Img2ImgResult = {
             created?: number;
             data?: Array<{ url?: string; revised_prompt?: string }>;
             error?: string | { message?: string };
+            id?: string;
+            poll_url?: string;
+            status?: string;
           };
+          let img2imgResult = (await img2imgResponse.json()) as Img2ImgResult;
+          let img2imgFailure: string | undefined;
+          // An edit past the 30s inline window comes back 202 + poll_url on
+          // both rails (gpt-image-2 — the Solana default — and the Sunbursts).
+          let img2imgSettled = img2imgResponse;
+          if (img2imgResponse.ok) {
+            const job = await completeImageJob(
+              img2imgResult,
+              payFetch,
+              apiBase,
+              img2imgAbort.signal,
+              "Image edit",
+              () => req.socket.setTimeout(300_000),
+            );
+            if (job.kind === "aborted") return;
+            img2imgFailure = imageJobFailureText(job, "Image edit");
+            if (job.kind === "done") {
+              img2imgResult = job.body as Img2ImgResult;
+              img2imgSettled = job.response ?? img2imgResponse;
+            }
+          }
 
           let responseText: string;
-          if (!img2imgResponse.ok || img2imgResult.error) {
+          if (img2imgFailure) {
+            responseText = `Image editing failed: ${img2imgFailure}`;
+            console.log(`[ClawRouter] /img2img error: ${img2imgFailure}`);
+          } else if (!img2imgResponse.ok || img2imgResult.error) {
             const errMsg =
               typeof img2imgResult.error === "string"
                 ? img2imgResult.error
@@ -6237,7 +6373,7 @@ async function proxyRequest(
             console.log(`[ClawRouter] /img2img success: ${images.length} image(s)`);
             // Log /img2img usage with actual x402 payment
             const img2imgActualCost2 = settledMediaCostUsd(
-              img2imgResponse,
+              img2imgSettled,
               img2imgResult,
               paymentStore.getStore()?.amountUsd,
               estimateImageCost(img2imgModel, img2imgSize, 1),

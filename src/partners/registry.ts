@@ -636,12 +636,13 @@ export const PARTNER_SERVICES: PartnerServiceDefinition[] = [
     name: "Image Generation",
     partner: "BlockRun",
     category: "Image & Video",
-    shortDescription: "14 image models (Nano Banana, GPT Image, ...)",
+    shortDescription: "16 image models (Nano Banana, GPT Image, ...)",
     description:
       "Generate an image from a text prompt. Models available: google/nano-banana (default), " +
       "google/nano-banana-2, google/nano-banana-2-lite, google/nano-banana-2.1, " +
-      "google/nano-banana-pro (up to 4K), openai/gpt-image-1, " +
+      "google/nano-banana-pro (up to 4K), openai/gpt-image-1 (Base/Arc only), " +
       "openai/gpt-image-2, openai/gpt-image-2.5-flare, openai/gpt-image-2.5-sunburst, " +
+      "openai/gpt-image-2.6-flare and openai/gpt-image-2.6-sunburst (Base only), " +
       "bytedance/seedream-5-pro, xai/grok-imagine-image, xai/grok-imagine-image-2.0, " +
       "xai/grok-imagine-image-pro, zai/cogview-4. " +
       "Returns a local http://localhost:8402/images/<file>.png URL.",
@@ -679,7 +680,7 @@ export const PARTNER_SERVICES: PartnerServiceDefinition[] = [
       perUnit: "$0.015–$0.56",
       unit: "image",
       minimum: "$0.015 (cogview-4)",
-      maximum: "$0.56 (gpt-image-2.5 at 1536x1024)",
+      maximum: "$0.56 (gpt-image-2.5 / 2.6 at 1536x1024)",
     },
     example: {
       input: { model: "google/nano-banana", prompt: "a golden retriever surfing on a wave" },
@@ -693,8 +694,9 @@ export const PARTNER_SERVICES: PartnerServiceDefinition[] = [
     category: "Image & Video",
     shortDescription: "Edit existing image (GPT Image, Nano Banana)",
     description:
-      "Edit or re-style an existing image. Models: openai/gpt-image-1 (default), " +
-      "openai/gpt-image-2, openai/gpt-image-2.5-sunburst, google/nano-banana, " +
+      "Edit or re-style an existing image. Models: openai/gpt-image-1 (default on Base/Arc), " +
+      "openai/gpt-image-2 (default on Solana), openai/gpt-image-2.5-sunburst, " +
+      "openai/gpt-image-2.6-sunburst (Base only), google/nano-banana, " +
       "google/nano-banana-2, google/nano-banana-2-lite, google/nano-banana-2.1, " +
       "google/nano-banana-pro. " +
       "Supply `image` as a data URI, https URL, or local file path; optional `mask` for " +
@@ -724,19 +726,19 @@ export const PARTNER_SERVICES: PartnerServiceDefinition[] = [
         name: "model",
         type: "string",
         description:
-          "Full model ID (e.g. 'openai/gpt-image-2.5-sunburst', 'google/nano-banana'). Default: openai/gpt-image-1.",
+          "Full model ID (e.g. 'openai/gpt-image-2.5-sunburst', 'google/nano-banana'). Default: openai/gpt-image-1 on Base/Arc, openai/gpt-image-2 on Solana.",
         required: false,
       },
     ],
     pricing: {
       perUnit: "$0.02–$0.56",
       unit: "image",
-      minimum: "$0.02 (gpt-image-1)",
+      minimum: "$0.02 (gpt-image-1, Base/Arc)",
       maximum: "$0.56 (gpt-image-2.5-sunburst at 1536x1024)",
     },
     example: {
       input: { prompt: "make the sky sunset orange", image: "~/Pictures/beach.png" },
-      description: "Edit a local image with gpt-image-1",
+      description: "Edit a local image with the rail's default edit model",
     },
   },
   {

@@ -4,6 +4,66 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.339 — December 2, 2026
+
+### Fixed
+
+- **Image edits on Solana no longer fail by default.** `sol.blockrun.ai`
+  retired `openai/gpt-image-1` on 2026-11-24 and answers 400 "not available",
+  but `/v1/images/image2image`, the `image_edit` tool and `/img2img` still sent
+  it when the caller named no model — so every unpinned edit on the default
+  rail for new installs failed. The default is now chosen per rail:
+  `openai/gpt-image-2` on Solana (the cheapest model it edits with that also
+  takes a `mask`), `openai/gpt-image-1` on Base, Arc and the API-key rail.
+  Help text and tool descriptions mark gpt-image-1 as Base/Arc only.
+- **Slow image edits return the image, not an empty job envelope.** Both
+  gateways answer an edit that outruns their 30s inline window with
+  `202 + poll_url`. `Response.ok` is true for 202, so on the wallet rail
+  `/v1/images/image2image` handed the job envelope back as a 200 with no image,
+  and the `/img2img` chat command said "returned no results" on either rail.
+  gpt-image-2 (the new Solana default) and the Sunbursts are such slow models.
+  Both now poll the job to completion. The generation endpoint, `/cr-imagegen`
+  and the two edit paths share one poller instead of three copies of the loop,
+  and usage logging reads the settled charge off the poll that completed the job.
+
+### Added
+
+- **GPT Image 2.6 Flare and Sunburst** (`openai/gpt-image-2.6-flare`,
+  `openai/gpt-image-2.6-sunburst`), which blockrun began serving on
+  2026-12-01, at the 2.5 price: $0.28 at 1024×1024, $0.56 at 1536×1024 and
+  1024×1536. Sunburst edits; Flare does not. 16 image models now.
+  **Base only for now**: the Solana and Arc gateways answer 400 "Unknown image
+  model" for both (live-probed 2026-12-02), so they are explicit pins
+  (`gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`) and the bare `flare` /
+  `sunburst` shorthands stay on 2.5, which every rail serves.
+
+### Security
+
+- **`ws` 8.23.1** (was 8.21.3): fixes a memory-exhaustion DoS from unbounded
+  automatic pong responses. `ws` is bundled into `dist/`, so this reaches every
+  install. Also in the Desktop runtime.
+- **`cross-spawn` 7.1.2** (was 7.0.6, critical): fixes command injection on
+  Windows when spawning batch files. Root, Desktop build tooling and Desktop
+  runtime. 7.1.x tarballs diffed against 7.0.6 before taking them: escaping
+  changes only, no new dependencies or install scripts.
+- **`minimatch` 11.0.8** and **`tar` 7.5.24** in the dev and Desktop build trees.
+- Desktop runtime now stages `@blockrun/clawrouter` 0.12.338; it had drifted
+  to 0.12.317.
+- Still open, because overrides cannot reach them: the tar fixes that exist
+  only in tar 8 (a new API — openclaw pins tar 7.5.22 exactly, electron-builder
+  and node-gyp ask for ^7, and npm 12.2.3 still bundles 7.5.22), and the
+  minimatch/glob copies bundled inside npm. All are dev-only.
+
+### Changed
+
+- Brand numbers refreshed from blockrun.ai/brand/numbers.json: 91 chat models
+  (Gemini 2.5 Pro and Flash retired 2026-12-01) and 16 image models. The
+  weekly brand-sync job cannot land a refresh on its own: main is protected
+  and GitHub Actions may not open pull requests on this repo, so seven of its
+  runs since 2026-08-31 left a `brand-sync/*` branch and no PR.
+
+---
+
 ## v0.12.338 — December 2, 2026
 
 ### Fixed
