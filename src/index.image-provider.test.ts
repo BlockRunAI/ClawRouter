@@ -164,6 +164,11 @@ describe("default image edit model per rail", () => {
     // failed every unpinned edit on the default rail for new installs.
     expect(defaultImageEditModel(PAYMENT_CHAIN_GATEWAYS.solana)).toBe("openai/gpt-image-2");
     expect(defaultImageEditModel(`${PAYMENT_CHAIN_GATEWAYS.solana}/`)).toBe("openai/gpt-image-2");
+    expect(defaultImageEditModel("https://sol.blockrun.ai:443/api")).toBe("openai/gpt-image-2");
+    expect(defaultImageEditModel("https://SOL.blockrun.ai/api/")).toBe("openai/gpt-image-2");
+    expect(defaultImageEditModel("https://sol.blockrun.ai.evil.example/api")).toBe(
+      "openai/gpt-image-1",
+    );
   });
 
   it("is always an id the gateway can price and accepts a mask", () => {

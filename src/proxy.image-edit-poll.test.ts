@@ -33,6 +33,7 @@ describe("image edit slow path (202 + poll_url)", () => {
   // The chat command uploads data-URI results to an image host; a plain URL
   // keeps that test off the network.
   let resultUrl = `data:image/png;base64,${PNG_B64}`;
+  let pollUrl = "/v1/images/image2image/edit-job";
   let polls = 0;
   let submittedModel: string | undefined;
   let tmp: string;
@@ -51,7 +52,7 @@ describe("image edit slow path (202 + poll_url)", () => {
           res.end(
             JSON.stringify({
               id: "edit-job",
-              poll_url: "/v1/images/image2image/edit-job",
+              poll_url: pollUrl,
               status: "queued",
             }),
           );
@@ -109,7 +110,24 @@ describe("image edit slow path (202 + poll_url)", () => {
   beforeEach(() => {
     polls = 0;
     submittedModel = undefined;
+    pollUrl = "/v1/images/image2image/edit-job";
   });
+
+  it("resolves a poll_url without a leading slash against the gateway", async () => {
+    mode = "complete";
+    resultUrl = `data:image/png;base64,${PNG_B64}`;
+    pollUrl = "v1/images/image2image/edit-job";
+    const resp = await fetch(`${proxy.baseUrl}/v1/images/image2image`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt: "make it blue", image: `data:image/png;base64,${PNG_B64}` }),
+    });
+    expect(resp.status).toBe(200);
+    const body = (await resp.json()) as { data?: Array<{ url?: string }> };
+    const url = body.data![0]!.url!;
+    savedFiles.push(join(IMAGE_DIR, url.split("/images/")[1]!));
+    expect(polls).toBe(2);
+  }, 20_000);
 
   it("polls the job to completion and returns the edited image", async () => {
     mode = "complete";
@@ -167,5 +185,59 @@ describe("image edit slow path (202 + poll_url)", () => {
     expect(text).not.toContain("Image editing failed");
     expect(polls).toBe(2);
     expect(submittedModel).toBe("openai/gpt-image-1");
+  }, 20_000);
+});
+
+describe("image edit on the API-key rail", () => {
+  let upstream: Server;
+  let proxy: ProxyHandle;
+
+  beforeAll(async () => {
+    upstream = createServer((req: IncomingMessage, res: ServerResponse) => {
+      req.resume();
+      req.on("end", () => {
+        res.setHeader("content-type", "application/json");
+        if (req.method === "POST" && req.url === "/v1/images/image2image") {
+          res.statusCode = 202;
+          res.end(JSON.stringify({ id: "k-1", poll_url: "/v1/images/image2image/k-1" }));
+          return;
+        }
+        if (req.method === "GET" && req.url === "/v1/images/image2image/k-1") {
+          // Finished, failed, and — as the gateway sends it — no poll_url.
+          res.end(JSON.stringify({ id: "k-1", status: "failed", error: "content policy" }));
+          return;
+        }
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: "unexpected path" }));
+      });
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    proxy = await startProxy({
+      apiKey: "brk_live_image_edit_poll_test",
+      apiBase: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1/`,
+      port: 0,
+      allowExistingProxy: false,
+    });
+  }, 10_000);
+
+  afterAll(async () => {
+    await proxy?.close();
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  });
+
+  it("reports a failed job as a failure, not a 200 with no image", async () => {
+    const resp = await fetch(`${proxy.baseUrl}/v1/images/image2image`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "openai/gpt-image-2",
+        prompt: "make it blue",
+        image: `data:image/png;base64,${PNG_B64}`,
+      }),
+    });
+    expect(resp.status).toBe(502);
+    const body = (await resp.json()) as { error?: string; details?: string };
+    expect(body.error).toBe("Image editing failed");
+    expect(body.details).toBe("content policy");
   }, 20_000);
 });

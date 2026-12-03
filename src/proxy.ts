@@ -2166,9 +2166,21 @@ export const IMAGE_MODEL_SIZES: readonly string[] = Object.freeze(
  * edits with that also takes a `mask`, so inpainting requests keep working.
  */
 export function defaultImageEditModel(apiBase: string): string {
-  return apiBase.replace(/\/+$/, "") === PAYMENT_CHAIN_GATEWAYS.solana
+  return isSameGateway(apiBase, PAYMENT_CHAIN_GATEWAYS.solana)
     ? "openai/gpt-image-2"
     : "openai/gpt-image-1";
+}
+
+/** Same origin and path, however spelled (`:443`, trailing slash, case of the host). */
+function isSameGateway(a: string, b: string): boolean {
+  try {
+    const x = new URL(a);
+    const y = new URL(b);
+    const path = (u: URL) => u.pathname.replace(/\/+$/, "");
+    return x.origin === y.origin && path(x) === path(y);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -2434,6 +2446,13 @@ type ImageJobOutcome =
   | { kind: "failed"; details: string }
   | { kind: "timeout"; id: string };
 
+/** The upstream's reason a job failed, or a generic one naming the job. */
+function jobErrorText(body: ImageJobBody, label: string): string {
+  const err = body.error;
+  const details = typeof err === "string" ? err : err?.message;
+  return details ?? `Upstream ${label.toLowerCase()} failed`;
+}
+
 /**
  * Finish an image job the gateway detached past its 30s inline window.
  *
@@ -2454,11 +2473,16 @@ async function completeImageJob(
   apiBase: string,
   signal: AbortSignal,
   label: string,
+  keepAlive?: () => void,
 ): Promise<ImageJobOutcome> {
+  // A finished-but-failed job (the API-key poller hands those back as-is) is a
+  // failure, not a fast-path success with no image in it.
+  if (body.status === "failed") return { kind: "failed", details: jobErrorText(body, label) };
   if (!body.poll_url || !body.id || body.data?.length) return { kind: "done", body };
-  const apiOrigin = new URL(apiBase).origin;
+  // Resolved against the gateway base, so `/v1/…`, `v1/…` and an absolute
+  // same-origin URL all land on the gateway; anything else is refused below.
   const pollUrl = assertGatewayPollUrl(
-    body.poll_url.startsWith("http") ? body.poll_url : `${apiOrigin}${body.poll_url}`,
+    new URL(body.poll_url, `${apiBase.replace(/\/+$/, "")}/`).href,
     apiBase,
   );
   console.log(
@@ -2473,6 +2497,9 @@ async function completeImageJob(
       console.log(`[ClawRouter] Client disconnected — abandoning ${label} poll (id=${body.id})`);
       return { kind: "aborted" };
     }
+    // The downstream socket idles out after 300s with nothing written to it,
+    // which is about as long as this loop can run; re-arm it each poll.
+    keepAlive?.();
     const pollResp = await payFetch(pollUrl, {
       method: "GET",
       headers: { "user-agent": USER_AGENT },
@@ -2497,9 +2524,7 @@ async function completeImageJob(
       continue;
     }
     if (pollBody.status === "failed") {
-      const err = pollBody.error;
-      const details = typeof err === "string" ? err : err?.message;
-      return { kind: "failed", details: details ?? `Upstream ${label.toLowerCase()} failed` };
+      return { kind: "failed", details: jobErrorText(pollBody, label) };
     }
     if (!pollResp.ok) return { kind: "upstream", status: pollResp.status, text: pollText };
     // `completed`, or OK with no recognized status — hand it through.
@@ -4212,6 +4237,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             apiBase,
             clientAbort.signal,
             "Image generation",
+            () => req.socket.setTimeout(300_000),
           );
           if (imgJob.kind === "aborted") return;
           if (imgJob.kind === "upstream") {
@@ -4415,6 +4441,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             apiBase,
             clientAbort.signal,
             "Image edit",
+            () => req.socket.setTimeout(300_000),
           );
           if (editJob.kind === "aborted") return;
           if (editJob.kind === "upstream") {
@@ -5882,7 +5909,7 @@ async function proxyRequest(
             "  banana-2-lite     Google Nano Banana 2 Lite — $0.05/image",
             "  banana-2.1        Google Nano Banana 2.1 — $0.07/image",
             "  banana-pro        Google Gemini Pro — $0.10/image (up to 4K)",
-            "  gpt-image         OpenAI GPT Image 1 — $0.02/image (Base/Arc only)",
+            "  gpt-image         OpenAI GPT Image 1 — $0.02/image (Base/Arc/API key; not Solana)",
             "  gpt-image-2       OpenAI GPT Image 2 — $0.06/image",
             "  flare             OpenAI GPT Image 2.5 Flare (fast) — $0.28/image",
             "  sunburst          OpenAI GPT Image 2.5 Sunburst (precision) — $0.28/image",
@@ -5992,6 +6019,7 @@ async function proxyRequest(
               apiBase,
               imagegenAbort.signal,
               "Image generation",
+              () => req.socket.setTimeout(300_000),
             );
             if (job.kind === "aborted") return;
             imageFailure = imageJobFailureText(job, "Image generation");
@@ -6175,7 +6203,7 @@ async function proxyRequest(
           "  --size <WxH>     Output size (default: 1024x1024)",
           "",
           "Models:",
-          "  gpt-image-1      OpenAI GPT Image 1 — $0.02/image (Base/Arc only)",
+          "  gpt-image-1      OpenAI GPT Image 1 — $0.02/image (Base/Arc/API key; not Solana)",
           "  gpt-image-2      OpenAI GPT Image 2 — $0.06/image",
           "  sunburst         OpenAI GPT Image 2.5 Sunburst (precision edits) — $0.28/image",
           "  gpt-image-2.6-sunburst  GPT Image 2.6 Sunburst — $0.28/image (Base only)",
@@ -6293,6 +6321,7 @@ async function proxyRequest(
               apiBase,
               img2imgAbort.signal,
               "Image edit",
+              () => req.socket.setTimeout(300_000),
             );
             if (job.kind === "aborted") return;
             img2imgFailure = imageJobFailureText(job, "Image edit");
