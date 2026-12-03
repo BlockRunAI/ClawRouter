@@ -2416,6 +2416,124 @@ function gatewayRemainingCreditUsd(response: Response | undefined): number | und
   return value;
 }
 
+/** An OpenAI-shaped image response, or the 202 job envelope the gateway sends instead. */
+type ImageJobBody = {
+  created?: number;
+  data?: Array<{ url?: string; revised_prompt?: string }>;
+  id?: string;
+  poll_url?: string;
+  status?: string;
+  error?: string | { message?: string };
+};
+
+/** How an async image job ended; each caller words its own response. */
+type ImageJobOutcome =
+  | { kind: "done"; body: ImageJobBody; response?: Response }
+  | { kind: "aborted" }
+  | { kind: "upstream"; status: number; text: string }
+  | { kind: "failed"; details: string }
+  | { kind: "timeout"; id: string };
+
+/**
+ * Finish an image job the gateway detached past its 30s inline window.
+ *
+ * Both `/v1/images/generations` and `/v1/images/image2image` answer a slow model
+ * (gpt-image-2, the 2.5/2.6 Sunbursts on a hard edit) with 202 + `{ id,
+ * poll_url }` and settle on the first `completed` poll. Rail-agnostic: `payFetch`
+ * re-signs an x402 payment per poll on the wallet rail and attaches the bearer
+ * key on the API-key rail. (The HTTP endpoints run `pollApiKeyJob` first on the
+ * API-key rail, which hands back a finished body, so this is then a no-op.) A
+ * body that is not a job envelope is returned as-is, so fast models pass
+ * straight through. Shared by both HTTP image endpoints and both chat commands. Polls every 3s for ~5min — the server's
+ * authorization window is 10min — and stops the moment the client goes away,
+ * since a `completed` poll is what settles the payment.
+ */
+async function completeImageJob(
+  body: ImageJobBody,
+  payFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+  apiBase: string,
+  signal: AbortSignal,
+  label: string,
+): Promise<ImageJobOutcome> {
+  if (!body.poll_url || !body.id || body.data?.length) return { kind: "done", body };
+  const apiOrigin = new URL(apiBase).origin;
+  const pollUrl = assertGatewayPollUrl(
+    body.poll_url.startsWith("http") ? body.poll_url : `${apiOrigin}${body.poll_url}`,
+    apiBase,
+  );
+  console.log(
+    `[ClawRouter] ${label} job submitted (id=${body.id}), polling upstream — typical 30–120s...`,
+  );
+  const pollDeadline = Date.now() + 300_000;
+  const pollInterval = 3_000;
+  // Small initial delay so upstream has a chance to make progress.
+  await new Promise((r) => setTimeout(r, 2_000));
+  while (Date.now() < pollDeadline) {
+    if (signal.aborted) {
+      console.log(`[ClawRouter] Client disconnected — abandoning ${label} poll (id=${body.id})`);
+      return { kind: "aborted" };
+    }
+    const pollResp = await payFetch(pollUrl, {
+      method: "GET",
+      headers: { "user-agent": USER_AGENT },
+      signal,
+    });
+    const pollText = await pollResp.text();
+    let pollBody: ImageJobBody;
+    try {
+      pollBody = JSON.parse(pollText) as ImageJobBody;
+    } catch {
+      return {
+        kind: "failed",
+        details: `Non-JSON poll response (${pollResp.status}): ${pollText.slice(0, 200)}`,
+      };
+    }
+    if (
+      pollResp.status === 202 ||
+      pollBody.status === "queued" ||
+      pollBody.status === "in_progress"
+    ) {
+      await new Promise((r) => setTimeout(r, pollInterval));
+      continue;
+    }
+    if (pollBody.status === "failed") {
+      const err = pollBody.error;
+      const details = typeof err === "string" ? err : err?.message;
+      return { kind: "failed", details: details ?? `Upstream ${label.toLowerCase()} failed` };
+    }
+    if (!pollResp.ok) return { kind: "upstream", status: pollResp.status, text: pollText };
+    // `completed`, or OK with no recognized status — hand it through.
+    return { kind: "done", body: pollBody, response: pollResp };
+  }
+  return { kind: "timeout", id: body.id };
+}
+
+/**
+ * The chat commands' wording for an image job that did not finish: undefined
+ * when it did. `aborted` is handled by the caller (nobody is left to tell).
+ */
+function imageJobFailureText(outcome: ImageJobOutcome, label: string): string | undefined {
+  switch (outcome.kind) {
+    case "done":
+    case "aborted":
+      return undefined;
+    case "failed":
+      return outcome.details;
+    case "timeout":
+      return `${label} timed out after 5 minutes — the job may still complete upstream.`;
+    case "upstream": {
+      try {
+        const err = (JSON.parse(outcome.text) as { error?: string | { message?: string } }).error;
+        const msg = typeof err === "string" ? err : err?.message;
+        if (msg) return msg;
+      } catch {
+        /* not JSON — fall through to the status */
+      }
+      return `Upstream ${label.toLowerCase()} failed (HTTP ${outcome.status})`;
+    }
+  }
+}
+
 /**
  * What a MEDIA call actually cost, in priority order.
  *
@@ -4076,13 +4194,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             res.end(text);
             return;
           }
-          let result: {
-            created?: number;
-            data?: Array<{ url?: string; revised_prompt?: string }>;
-            id?: string;
-            poll_url?: string;
-            status?: string;
-          };
+          let result: ImageJobBody;
           try {
             result = JSON.parse(text);
           } catch {
@@ -4093,88 +4205,38 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
 
           // Step 2: slow path — BlockRun returned 202 + poll_url (slow model > 30s
           // inline window). Poll upstream until completed; client sees a single
-          // blocking POST. Mirrors the video polling loop below.
-          if (result.poll_url && result.id && !result.data?.length) {
-            const apiOrigin = new URL(apiBase).origin;
-            const pollUrl = assertGatewayPollUrl(
-              result.poll_url.startsWith("http")
-                ? result.poll_url
-                : `${apiOrigin}${result.poll_url}`,
-              apiBase,
-            );
-            console.log(
-              `[ClawRouter] Image job submitted (id=${result.id}), polling upstream — typical 30–120s...`,
-            );
-            // Poll every 3s, bail after ~5min total. Server auth window is 10min.
-            const pollDeadline = Date.now() + 300_000;
-            const pollInterval = 3_000;
-            // Small initial delay so upstream has a chance to make progress.
-            await new Promise((r) => setTimeout(r, 2_000));
-            let pollError: string | undefined;
-            let completed = false;
-            while (Date.now() < pollDeadline) {
-              if (clientAbort.signal.aborted) {
-                console.log(
-                  `[ClawRouter] Client disconnected — abandoning image poll (id=${result.id})`,
-                );
-                return;
-              }
-              const pollResp = await payFetch(pollUrl, {
-                method: "GET",
-                headers: { "user-agent": USER_AGENT },
-                signal: clientAbort.signal,
-              });
-              const pollText = await pollResp.text();
-              let pollBody: typeof result & { error?: string } = {};
-              try {
-                pollBody = JSON.parse(pollText);
-              } catch {
-                pollError = `Non-JSON poll response (${pollResp.status}): ${pollText.slice(0, 200)}`;
-                break;
-              }
-              if (
-                pollResp.status === 202 ||
-                pollBody.status === "queued" ||
-                pollBody.status === "in_progress"
-              ) {
-                await new Promise((r) => setTimeout(r, pollInterval));
-                continue;
-              }
-              if (pollBody.status === "failed") {
-                pollError = pollBody.error ?? "Upstream image generation failed";
-                break;
-              }
-              if (pollResp.ok && pollBody.status === "completed") {
-                result = pollBody;
-                completed = true;
-                break;
-              }
-              if (!pollResp.ok) {
-                res.writeHead(pollResp.status, { "Content-Type": "application/json" });
-                res.end(pollText);
-                return;
-              }
-              // OK but no recognized status — hand through.
-              result = pollBody;
-              completed = true;
-              break;
-            }
-            if (pollError) {
-              res.writeHead(502, { "Content-Type": "application/json" });
-              res.end(JSON.stringify({ error: "Image generation failed", details: pollError }));
-              return;
-            }
-            if (!completed) {
-              res.writeHead(504, { "Content-Type": "application/json" });
-              res.end(
-                JSON.stringify({
-                  error: "Image generation timed out",
-                  details: `Upstream did not complete within 5 minutes (job id=${result.id}). No payment has been settled.`,
-                }),
-              );
-              return;
-            }
+          // blocking POST.
+          const imgJob = await completeImageJob(
+            result,
+            payFetch,
+            apiBase,
+            clientAbort.signal,
+            "Image generation",
+          );
+          if (imgJob.kind === "aborted") return;
+          if (imgJob.kind === "upstream") {
+            res.writeHead(imgJob.status, { "Content-Type": "application/json" });
+            res.end(imgJob.text);
+            return;
           }
+          if (imgJob.kind === "failed") {
+            res.writeHead(502, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Image generation failed", details: imgJob.details }));
+            return;
+          }
+          if (imgJob.kind === "timeout") {
+            res.writeHead(504, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: "Image generation timed out",
+                details: `Upstream did not complete within 5 minutes (job id=${imgJob.id}). No payment has been settled.`,
+              }),
+            );
+            return;
+          }
+          result = imgJob.body;
+          // The poll that completed the job is the one that settled it.
+          const imgSettled = imgJob.response ?? upstream;
 
           // Step 3: save images to ~/.openclaw/blockrun/images/ and replace with localhost URLs
           // Handles both base64 data URIs (Google) and HTTP URLs (DALL-E 3, gpt-image-2)
@@ -4217,7 +4279,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           }
           // Log image generation usage with actual x402 payment (previously missing entirely)
           const imgActualCost = settledMediaCostUsd(
-            upstream,
+            imgSettled,
             result,
             paymentStore.getStore()?.amountUsd,
             imgCost,
@@ -4335,7 +4397,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             res.end(text);
             return;
           }
-          let result: { created?: number; data?: Array<{ url?: string; revised_prompt?: string }> };
+          let result: ImageJobBody;
           try {
             result = JSON.parse(text);
           } catch {
@@ -4343,6 +4405,40 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             res.end(text);
             return;
           }
+          // Wallet rail: an edit past the 30s inline window comes back 202 +
+          // poll_url (gpt-image-2 — the Solana default — and the Sunbursts on a
+          // hard edit). `Response.ok` is true for 202, so without this the job
+          // envelope went back as a 200 with no image in it.
+          const editJob = await completeImageJob(
+            result,
+            payFetch,
+            apiBase,
+            clientAbort.signal,
+            "Image edit",
+          );
+          if (editJob.kind === "aborted") return;
+          if (editJob.kind === "upstream") {
+            res.writeHead(editJob.status, { "Content-Type": "application/json" });
+            res.end(editJob.text);
+            return;
+          }
+          if (editJob.kind === "failed") {
+            res.writeHead(502, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Image editing failed", details: editJob.details }));
+            return;
+          }
+          if (editJob.kind === "timeout") {
+            res.writeHead(504, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: "Image editing timed out",
+                details: `Upstream did not complete within 5 minutes (job id=${editJob.id}). No payment has been settled.`,
+              }),
+            );
+            return;
+          }
+          result = editJob.body;
+          const editSettled = editJob.response ?? upstream;
           // Save images to ~/.openclaw/blockrun/images/ and replace with localhost URLs
           // Handles both base64 data URIs (Google) and HTTP URLs (DALL-E 3)
           if (result.data?.length) {
@@ -4384,7 +4480,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           }
           // Log image editing usage with actual x402 payment (previously missing entirely)
           const img2imgActualCost = settledMediaCostUsd(
-            upstream,
+            editSettled,
             result,
             paymentStore.getStore()?.amountUsd,
             img2imgCost,
@@ -5886,73 +5982,22 @@ async function proxyRequest(
 
           // Slow path — BlockRun returned 202 + poll_url (model exceeded the
           // 30s inline window, e.g. openai/gpt-image-2). Response.ok is true
-          // for 202 and data[] is absent, so without this branch the paid job
-          // would surface as "returned no results". Mirrors the poll loop in
-          // the /v1/images/generations handler above.
-          if (
-            imageResponse.ok &&
-            imageResult.poll_url &&
-            imageResult.id &&
-            !imageResult.data?.length
-          ) {
-            const apiOrigin = new URL(apiBase).origin;
-            const pollUrl = assertGatewayPollUrl(
-              imageResult.poll_url.startsWith("http")
-                ? imageResult.poll_url
-                : `${apiOrigin}${imageResult.poll_url}`,
+          // for 202 and data[] is absent, so without this the paid job would
+          // surface as "returned no results".
+          let imageSettled = imageResponse;
+          if (imageResponse.ok) {
+            const job = await completeImageJob(
+              imageResult,
+              payFetch,
               apiBase,
+              imagegenAbort.signal,
+              "Image generation",
             );
-            console.log(
-              `[ClawRouter] /imagegen job submitted (id=${imageResult.id}), polling upstream — typical 30–120s...`,
-            );
-            // Poll every 3s, bail after ~5min total. Server auth window is 10min.
-            const pollDeadline = Date.now() + 300_000;
-            await new Promise((r) => setTimeout(r, 2_000));
-            let completed = false;
-            while (Date.now() < pollDeadline) {
-              if (imagegenAbort.signal.aborted) {
-                console.log(
-                  `[ClawRouter] Chat client disconnected — abandoning image poll (id=${imageResult.id})`,
-                );
-                return;
-              }
-              const pollResp = await payFetch(pollUrl, {
-                method: "GET",
-                headers: { "user-agent": USER_AGENT },
-                signal: imagegenAbort.signal,
-              });
-              const pollText = await pollResp.text();
-              let pollBody: ImagegenResult = {};
-              try {
-                pollBody = JSON.parse(pollText) as ImagegenResult;
-              } catch {
-                imageFailure = `Non-JSON poll response (${pollResp.status}): ${pollText.slice(0, 200)}`;
-                break;
-              }
-              if (
-                pollResp.status === 202 ||
-                pollBody.status === "queued" ||
-                pollBody.status === "in_progress"
-              ) {
-                await new Promise((r) => setTimeout(r, 3_000));
-                continue;
-              }
-              if (pollBody.status === "failed" || !pollResp.ok) {
-                imageFailure =
-                  typeof pollBody.error === "string"
-                    ? pollBody.error
-                    : ((pollBody.error as { message?: string })?.message ??
-                      `Upstream image generation failed (HTTP ${pollResp.status})`);
-                break;
-              }
-              // completed, or OK with an unrecognized shape — hand through.
-              imageResult = pollBody;
-              completed = true;
-              break;
-            }
-            if (!completed && !imageFailure) {
-              imageFailure =
-                "Image generation timed out after 5 minutes — the job may still complete upstream.";
+            if (job.kind === "aborted") return;
+            imageFailure = imageJobFailureText(job, "Image generation");
+            if (job.kind === "done") {
+              imageResult = job.body as ImagegenResult;
+              imageSettled = job.response ?? imageResponse;
             }
           }
 
@@ -5998,7 +6043,7 @@ async function proxyRequest(
             console.log(`[ClawRouter] /imagegen success: ${images.length} image(s) generated`);
             // Log /imagegen usage with actual x402 payment
             const imagegenActualCost = settledMediaCostUsd(
-              imageResponse,
+              imageSettled,
               imageResult,
               paymentStore.getStore()?.amountUsd,
               estimateImageCost(imageModel, imageSize, 1),
@@ -6228,14 +6273,40 @@ async function proxyRequest(
             signal: img2imgAbort.signal,
           });
 
-          const img2imgResult = (await img2imgResponse.json()) as {
+          type Img2ImgResult = {
             created?: number;
             data?: Array<{ url?: string; revised_prompt?: string }>;
             error?: string | { message?: string };
+            id?: string;
+            poll_url?: string;
+            status?: string;
           };
+          let img2imgResult = (await img2imgResponse.json()) as Img2ImgResult;
+          let img2imgFailure: string | undefined;
+          // An edit past the 30s inline window comes back 202 + poll_url on
+          // both rails (gpt-image-2 — the Solana default — and the Sunbursts).
+          let img2imgSettled = img2imgResponse;
+          if (img2imgResponse.ok) {
+            const job = await completeImageJob(
+              img2imgResult,
+              payFetch,
+              apiBase,
+              img2imgAbort.signal,
+              "Image edit",
+            );
+            if (job.kind === "aborted") return;
+            img2imgFailure = imageJobFailureText(job, "Image edit");
+            if (job.kind === "done") {
+              img2imgResult = job.body as Img2ImgResult;
+              img2imgSettled = job.response ?? img2imgResponse;
+            }
+          }
 
           let responseText: string;
-          if (!img2imgResponse.ok || img2imgResult.error) {
+          if (img2imgFailure) {
+            responseText = `Image editing failed: ${img2imgFailure}`;
+            console.log(`[ClawRouter] /img2img error: ${img2imgFailure}`);
+          } else if (!img2imgResponse.ok || img2imgResult.error) {
             const errMsg =
               typeof img2imgResult.error === "string"
                 ? img2imgResult.error
@@ -6273,7 +6344,7 @@ async function proxyRequest(
             console.log(`[ClawRouter] /img2img success: ${images.length} image(s)`);
             // Log /img2img usage with actual x402 payment
             const img2imgActualCost2 = settledMediaCostUsd(
-              img2imgResponse,
+              img2imgSettled,
               img2imgResult,
               paymentStore.getStore()?.amountUsd,
               estimateImageCost(img2imgModel, img2imgSize, 1),

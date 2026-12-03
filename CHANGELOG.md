@@ -16,6 +16,15 @@ All notable changes to ClawRouter.
   `openai/gpt-image-2` on Solana (the cheapest model it edits with that also
   takes a `mask`), `openai/gpt-image-1` on Base, Arc and the API-key rail.
   Help text and tool descriptions mark gpt-image-1 as Base/Arc only.
+- **Slow image edits return the image, not an empty job envelope.** Both
+  gateways answer an edit that outruns their 30s inline window with
+  `202 + poll_url`. `Response.ok` is true for 202, so on the wallet rail
+  `/v1/images/image2image` handed the job envelope back as a 200 with no image,
+  and the `/img2img` chat command said "returned no results" on either rail.
+  gpt-image-2 (the new Solana default) and the Sunbursts are such slow models.
+  Both now poll the job to completion. The generation endpoint, `/cr-imagegen`
+  and the two edit paths share one poller instead of three copies of the loop,
+  and usage logging reads the settled charge off the poll that completed the job.
 
 ### Added
 
