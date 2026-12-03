@@ -1189,11 +1189,27 @@ export function assertSpendPolicyAllows(
  * `@x402/core` passes by reference to the before / after / failure hooks of
  * the same `createPaymentPayload` call, so concurrent payments never settle
  * each other's reservation.
+ *
+ * `options.isJobPoll` marks the signatures that are NOT new charges: the
+ * status polls of an async media job. The job's submit already counted once
+ * against the windows, and the gateway settles on the completing poll, so
+ * counting every poll signature charged a slow job once per pending poll:
+ * a ~5 minute job polled every 3s spent its quote ~100 times and later polls
+ * were refused before they could collect a job that was already paid for
+ * (#713). The API-key rail gets the same exemption from `withSpendPolicy`,
+ * which treats an unpublished dispatch (a status poll) as non-billable. A
+ * poll is still signed (it carries the payment that settles the job); it
+ * just does not reserve, settle, or check against the windows again.
  */
-export function registerSpendPolicyHook(x402: x402Client, control: SpendControl): void {
+export function registerSpendPolicyHook(
+  x402: x402Client,
+  control: SpendControl,
+  options?: { isJobPoll?: () => boolean },
+): void {
   const reservations = new WeakMap<object, string>();
 
   x402.onBeforePaymentCreation(async (ctx) => {
+    if (options?.isJobPoll?.()) return;
     const selected = ctx.selectedRequirements as unknown as QuotedRequirements;
     const reservationId = assertSpendPolicyAllows(control, selected);
     if (reservationId !== undefined) {

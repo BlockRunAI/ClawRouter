@@ -39,6 +39,14 @@ const paymentStore = new AsyncLocalStorage<{
   sessionSpend?: SessionSpend;
   /** Signature mark of the Solana batch pay() in progress (see solanaBatch.begin). */
   batchMark?: number;
+  /**
+   * Set while a dispatch is a status poll of an async media job. The job's
+   * submit already counted once against the spend windows; the gateway
+   * settles on the completing poll, so the poll's own signature must not
+   * reserve, settle, or check again (#713). Read by the spend-policy hook
+   * through `isJobPollDispatch` below.
+   */
+  jobPoll?: boolean;
 }>();
 import { finished, Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -2499,11 +2507,13 @@ async function completeImageJob(
     // The downstream socket idles out after 300s with nothing written to it,
     // which is about as long as this loop can run; re-arm it each poll.
     keepAlive?.();
-    const pollResp = await payFetch(pollUrl, {
-      method: "GET",
-      headers: { "user-agent": USER_AGENT },
-      signal,
-    });
+    const pollResp = await asJobPollDispatch(() =>
+      payFetch(pollUrl, {
+        method: "GET",
+        headers: { "user-agent": USER_AGENT },
+        signal,
+      }),
+    );
     const pollText = await pollResp.text();
     let pollBody: ImageJobBody;
     try {
@@ -2530,6 +2540,36 @@ async function completeImageJob(
     return { kind: "done", body: pollBody, response: pollResp };
   }
   return { kind: "timeout", id: body.id };
+}
+
+/**
+ * True while the dispatch in flight is a status poll of an async media job.
+ * Passed to `registerSpendPolicyHook` so a poll's x402 signature is exempt
+ * from the amount windows (see `paymentStore.jobPoll` and #713).
+ */
+function isJobPollDispatch(): boolean {
+  return paymentStore.getStore()?.jobPoll === true;
+}
+
+/**
+ * Run `fn` with every payment it signs marked as an async-job status poll.
+ *
+ * Mutates the request's store rather than `paymentStore.run`-ing a copy so
+ * the signing hooks still write `amountUsd` back to the store the response
+ * path reads: the completing poll IS the payment that settles the job, and
+ * its amount is the one worth logging. Poll loops are sequential awaits, so
+ * the flag cannot leak onto a concurrent dispatch in the same request.
+ */
+async function asJobPollDispatch<T>(fn: () => Promise<T>): Promise<T> {
+  const store = paymentStore.getStore();
+  if (!store) return fn();
+  const previous = store.jobPoll;
+  store.jobPoll = true;
+  try {
+    return await fn();
+  } finally {
+    store.jobPoll = previous;
+  }
 }
 
 /**
@@ -3492,7 +3532,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
   if (x402 && account && spendControl) {
     const evmPublicClient = createPublicClient({ chain: base, transport: http() });
     const evmSigner = toClientEvmSigner(account, evmPublicClient);
-    registerSpendPolicyHook(x402, spendControl);
+    registerSpendPolicyHook(x402, spendControl, { isJobPoll: isJobPollDispatch });
     registerExactEvmScheme(x402, { signer: evmSigner });
   }
 
@@ -3617,7 +3657,10 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           }
         });
         registerCostCapHook(hooks);
-        if (spendControl) registerSpendPolicyHook(client as unknown as x402Client, spendControl);
+        if (spendControl)
+          registerSpendPolicyHook(client as unknown as x402Client, spendControl, {
+            isJobPoll: isJobPollDispatch,
+          });
         registerSigningRecorders(hooks);
       },
     });
@@ -4739,11 +4782,13 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
                 );
                 return;
               }
-              const pollResp = await payFetch(pollUrl, {
-                method: "GET",
-                headers: { "user-agent": USER_AGENT },
-                signal: clientAbort.signal,
-              });
+              const pollResp = await asJobPollDispatch(() =>
+                payFetch(pollUrl, {
+                  method: "GET",
+                  headers: { "user-agent": USER_AGENT },
+                  signal: clientAbort.signal,
+                }),
+              );
               const pollText = await pollResp.text();
               let pollBody: typeof submitResult & { error?: string } = {};
               try {

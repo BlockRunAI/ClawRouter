@@ -791,6 +791,47 @@ describe("x402 onBeforePaymentCreation spend policy", () => {
     expect(err).toBeInstanceOf(SpendPolicyError);
     expect((err as SpendPolicyError).blockedByPolicy).toBe("blockedPayees");
   });
+
+  it("does not count async-job status polls against the amount windows (#713)", async () => {
+    // A slow media job polls every ~3s for up to ~5min. Each poll gets its own
+    // 402 and its own signature; counting every one drained the window and
+    // refused the poll that would have collected an already-paid job.
+    let signerCalls = 0;
+    let isPoll = false;
+    const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
+    control.setLimit("hourly", 0.025);
+    const client = new x402Client().setSpendControls(false); // as the proxy builds it: ClawRouter enforces its own limits
+    registerSpendPolicyHook(client, control, { isJobPoll: () => isPoll });
+    client.register(CAIP2_BASE, {
+      scheme: "exact",
+      async createPaymentPayload() {
+        signerCalls += 1;
+        return { x402Version: 2, payload: {} };
+      },
+    });
+
+    const payee = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    // The submit is the one billable signature: $0.01 of the $0.025 window.
+    await payment(client, "10000", payee);
+    expect(control.getSpending("hourly")).toBe(0.01);
+
+    // Pending polls still sign (they carry the payment that settles the job)
+    // but they must not reserve, settle, or check against the windows. Three
+    // of them would have pushed hourly spend to $0.04 and been refused.
+    for (let i = 0; i < 3; i += 1) {
+      isPoll = true;
+      await payment(client, "10000", payee);
+      isPoll = false;
+    }
+    expect(signerCalls).toBe(4);
+    expect(control.getSpending("hourly")).toBe(0.01);
+    expect(control.getHistory()).toHaveLength(1);
+
+    // The window still governs real spend: a $0.03 billable quote does not
+    // fit the $0.015 that remains and is refused before signing.
+    await expect(payment(client, "30000", payee)).rejects.toThrow(/Payment creation aborted/);
+    expect(signerCalls).toBe(4);
+  });
 });
 
 describe("in-flight reservations under a live (non-frozen) clock", () => {
