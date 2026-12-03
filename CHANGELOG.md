@@ -37,6 +37,23 @@ All notable changes to ClawRouter.
   (`gpt-image-2.6-flare`, `gpt-image-2.6-sunburst`) and the bare `flare` /
   `sunburst` shorthands stay on 2.5, which every rail serves.
 
+### Security
+
+- **`ws` 8.23.1** (was 8.21.3): fixes a memory-exhaustion DoS from unbounded
+  automatic pong responses. `ws` is bundled into `dist/`, so this reaches every
+  install. Also in the Desktop runtime.
+- **`cross-spawn` 7.1.2** (was 7.0.6, critical): fixes command injection on
+  Windows when spawning batch files. Root, Desktop build tooling and Desktop
+  runtime. 7.1.x tarballs diffed against 7.0.6 before taking them: escaping
+  changes only, no new dependencies or install scripts.
+- **`minimatch` 11.0.8** and **`tar` 7.5.24** in the dev and Desktop build trees.
+- Desktop runtime now stages `@blockrun/clawrouter` 0.12.338; it had drifted
+  to 0.12.317.
+- Still open, because overrides cannot reach them: the tar fixes that exist
+  only in tar 8 (a new API — openclaw pins tar 7.5.22 exactly, electron-builder
+  and node-gyp ask for ^7, and npm 12.2.3 still bundles 7.5.22), and the
+  minimatch/glob copies bundled inside npm. All are dev-only.
+
 ### Changed
 
 - Brand numbers refreshed from blockrun.ai/brand/numbers.json: 91 chat models
