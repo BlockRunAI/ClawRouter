@@ -10,6 +10,16 @@
 # generated from blockrun.ai/brand/numbers.json by the audited script in
 # scripts/. A PR queue nobody tends is how the staleness happened. If the
 # branch is protected the push fails and the fallback opens a PR instead.
+#
+# In this repo both doors are shut: main is protected, and the BlockRunAI org
+# does not let GitHub Actions open pull requests. Until 2026-12 the job then
+# printed a line and exited green, so every refresh since 2026-08-31 sat on an
+# orphan brand-sync/* branch with nobody told. Now, if no PR can be opened, the
+# job opens (or comments on) one tracking issue and FAILS, so the drift shows
+# up as a red run and a notification. A person lands it with
+# `node scripts/sync-brand-numbers.mjs --refresh` in a release PR; that also
+# trips the guards that need hand edits (package.json description, skill
+# frontmatter, IMAGE_MODEL_IDS vs models.image).
 # No third-party actions beyond actions/checkout — supply-chain surface stays
 # at one GitHub-owned action.
 name: brand-sync
@@ -20,6 +30,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  issues: write
 jobs:
   sync:
     runs-on: ubuntu-latest
@@ -41,11 +52,28 @@ jobs:
           git commit -m "chore: sync brand numbers from blockrun.ai/brand/numbers.json"
           if git push origin "HEAD:${GITHUB_REF_NAME}"; then
             echo "pushed to ${GITHUB_REF_NAME}"
-          else
-            BR="brand-sync/$(date +%Y%m%d)"
-            git push -f origin "HEAD:${BR}"
-            gh pr create --head "$BR" \
-              --title "chore: sync brand numbers" \
-              --body "Automated marker refresh from https://blockrun.ai/brand/numbers.json (scripts/sync-brand-numbers.mjs --refresh). Opened as a PR because the default branch is protected." \
-              || echo "PR creation unavailable — branch ${BR} pushed, needs manual PR"
+            exit 0
           fi
+          BR="brand-sync/$(date +%Y%m%d)"
+          git push -f origin "HEAD:${BR}"
+          if gh pr create --head "$BR" \
+            --title "chore: sync brand numbers" \
+            --body "Automated marker refresh from https://blockrun.ai/brand/numbers.json (scripts/sync-brand-numbers.mjs --refresh). Opened as a PR because the default branch is protected."; then
+            exit 0
+          fi
+          # No PR either: say so where a person will see it, then fail the run.
+          TITLE="brand-sync: marker refresh needs a manual PR"
+          BODY="$(printf '%s\n\n%s\n\n%s\n\n%s\n' \
+            "The weekly brand-sync found drift against https://blockrun.ai/brand/numbers.json and could not land it: main is protected and GitHub Actions may not open pull requests in this org." \
+            "The refresh is on branch \`${BR}\` (run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})." \
+            "To land it: \`node scripts/sync-brand-numbers.mjs --refresh\` in a release PR, then \`npm test\` — the brand guards name any count that needs a hand edit (package.json description, skill frontmatter, IMAGE_MODEL_IDS vs models.image)." \
+            "Files changed:" )"
+          BODY="${BODY}"$'\n```\n'"$(git show --stat --format= HEAD | tail -20)"$'\n```'
+          OPEN=$(gh issue list --state open --search "in:title \"${TITLE}\"" --json number -q '.[0].number')
+          if [ -n "$OPEN" ]; then
+            gh issue comment "$OPEN" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+          echo "::error::Brand numbers drifted and no PR could be opened — see the tracking issue. Branch: ${BR}"
+          exit 1
