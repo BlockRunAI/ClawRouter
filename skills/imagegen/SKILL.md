@@ -66,8 +66,8 @@ Display inline: `![generated image](http://localhost:8402/images/abc123.png)`
 | `gpt-image-2`            | `openai/gpt-image-2`            | 1024×1024, 1536×1024, 1024×1536 | Photorealistic, reasoning-driven, text rendering (slow — proxy polls up to 5min); legacy `dalle` alias routes here |
 | `flare`                  | `openai/gpt-image-2.5-flare`    | 1024×1024, 1536×1024, 1024×1536 | GPT Image 2.5, fast — top OpenAI quality, caller can pick `quality` at a flat price                                |
 | `sunburst`               | `openai/gpt-image-2.5-sunburst` | 1024×1024, 1536×1024, 1024×1536 | GPT Image 2.5, precision — best for high-fidelity edits                                                            |
-| `gpt-image-2.6-flare`    | `openai/gpt-image-2.6-flare`    | 1024×1024, 1536×1024, 1024×1536 | GPT Image 2.6, fast — same price as 2.5. Base only                                                                 |
-| `gpt-image-2.6-sunburst` | `openai/gpt-image-2.6-sunburst` | 1024×1024, 1536×1024, 1024×1536 | GPT Image 2.6, detailed work and edits — same price as 2.5. Base only                                              |
+| `gpt-image-2.6-flare`    | `openai/gpt-image-2.6-flare`    | 1024×1024, 1536×1024, 1024×1536 | GPT Image 2.6, fast — same price as 2.5                                                                            |
+| `gpt-image-2.6-sunburst` | `openai/gpt-image-2.6-sunburst` | 1024×1024, 1536×1024, 1024×1536 | GPT Image 2.6, detailed work and edits — same price as 2.5                                                         |
 | `seedream`               | `bytedance/seedream-5-pro`      | up to 2848×1600 / 2304×1728     | Flagship quality, reference-image support                                                                          |
 | `grok-imagine`           | `xai/grok-imagine-image`        | 1024×1024                       | xAI Grok image style                                                                                               |
 | `grok-imagine-2`         | `xai/grok-imagine-image-2.0`    | 1024×1024                       | Grok Imagine 2.0 — between grok-imagine and pro                                                                    |
@@ -84,7 +84,7 @@ Display inline: `![generated image](http://localhost:8402/images/abc123.png)`
 - "flagship quality" / reference image → `seedream`
 - "budget" / "cheap" → `cogview`
 - "top quality" / "best OpenAI" → `flare` (fast) or `sunburst` (precision)
-- "newest OpenAI" on a Base wallet → `gpt-image-2.6-flare` / `gpt-image-2.6-sunburst` (on Solana use `flare` / `sunburst`)
+- "newest OpenAI" → `gpt-image-2.6-flare` / `gpt-image-2.6-sunburst`
 - "editable" / "inpainting" → `gpt-image` (cheapest, Base/Arc), `gpt-image-2`, or `sunburst` (most precise)
 - "artistic" / flexible content → `grok-imagine`
 - "grok style" → `grok-imagine` or `grok-imagine-pro`
@@ -126,7 +126,7 @@ Response is identical to generation:
 }
 ```
 
-**Supported models for editing:** `openai/gpt-image-1` (default on Base/Arc), `openai/gpt-image-2` (default on Solana), `openai/gpt-image-2.5-sunburst`, `openai/gpt-image-2.6-sunburst` (Base only), `google/nano-banana`, `google/nano-banana-2`, `google/nano-banana-2-lite`, `google/nano-banana-2.1`, `google/nano-banana-pro`. `mask` works with the OpenAI models only. Neither Flare can edit.
+**Supported models for editing:** `openai/gpt-image-1` (default on Base/Arc), `openai/gpt-image-2` (default on Solana), `openai/gpt-image-2.5-sunburst`, `openai/gpt-image-2.6-sunburst`, `google/nano-banana`, `google/nano-banana-2`, `google/nano-banana-2-lite`, `google/nano-banana-2.1`, `google/nano-banana-pro`. `mask` works with the OpenAI models only. Neither Flare can edit.
 
 ---
 

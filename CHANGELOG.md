@@ -4,6 +4,20 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.340 — December 3, 2026
+
+### Changed
+
+- **GPT Image 2.6 Flare and Sunburst work on every wallet rail.** v0.12.339
+  marked them Base-only, which was true when it shipped; blockrun-sol (#701)
+  and blockrun-arc (#113) now serve both, live-probed 2026-12-03 (generation
+  quotes on all three gateways, Sunburst edits on Solana and Arc). The
+  "Base only" labels are gone from `/cr-imagegen` and `/img2img` help, the
+  image tool descriptions, the README, the image guide and the imagegen skill.
+  Bare `flare` / `sunburst` still mean 2.5; 2.6 stays a pin by full name.
+
+---
+
 ## v0.12.339 — December 2, 2026
 
 ### Fixed
