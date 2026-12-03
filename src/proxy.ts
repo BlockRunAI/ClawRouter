@@ -2357,6 +2357,28 @@ function estimateVideoCost(
   return rate * dur * MEDIA_MARGIN;
 }
 
+// Music pricing table, per track (must match the server's AUDIO_MODELS
+// pricePerTrack in blockrun/src/lib/models.ts). Flat per track whatever its
+// length; Base adds its transaction fee on top, Solana does not. MiniMax's
+// $0.199 is the gateways' fixed final price; Lyria is Google's list price
+// (added 2026-12-03). An unknown id (incl. the legacy minimax/music-2.5, which
+// the gateway remaps to 2.5+) is estimated at the dearest track.
+const MUSIC_PRICING: Record<string, number> = {
+  "minimax/music-2.5+": 0.199,
+  "google/lyria-3.5": 0.08,
+  "google/lyria-3-clip": 0.04,
+};
+const MUSIC_MAX_PRICE = Math.max(...Object.values(MUSIC_PRICING));
+
+/** Ids the OpenClaw music picker offers; MiniMax first (the default). */
+export const MUSIC_MODEL_IDS: readonly string[] = Object.freeze(Object.keys(MUSIC_PRICING));
+
+/** Estimate one music track's cost (telemetry fallback and account-rail spend window). */
+export function estimateMusicCost(model: string): number {
+  const price = Object.hasOwn(MUSIC_PRICING, model) ? MUSIC_PRICING[model] : MUSIC_MAX_PRICE;
+  return price * MEDIA_MARGIN;
+}
+
 /**
  * Estimate the cost of an image generation/editing request.
  * Matches server-side calculateImagePrice() including MEDIA_MARGIN.
@@ -4558,7 +4580,8 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           /* use defaults */
         }
         try {
-          publishDispatchCost(0.15);
+          const audioEstimate = estimateMusicCost(audioModel);
+          publishDispatchCost(audioEstimate);
           let upstream = await payFetch(`${apiBase}/v1/audio/generations`, {
             method: "POST",
             headers: { "content-type": "application/json", "user-agent": USER_AGENT },
@@ -4618,7 +4641,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             upstream,
             result,
             paymentStore.getStore()?.amountUsd,
-            0.15,
+            audioEstimate,
           );
           logUsage({
             timestamp: new Date().toISOString(),
