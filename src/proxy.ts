@@ -2368,21 +2368,66 @@ function estimateVideoCost(
 // pricePerTrack in blockrun/src/lib/models.ts). Flat per track whatever its
 // length; Base adds its transaction fee on top, Solana does not. MiniMax's
 // $0.199 is the gateways' fixed final price; Lyria is Google's list price
-// (added 2026-12-03). An unknown id (incl. the legacy minimax/music-2.5, which
-// the gateway remaps to 2.5+) is estimated at the dearest track.
+// (added 2026-12-03).
 const MUSIC_PRICING: Record<string, number> = {
   "minimax/music-2.5+": 0.199,
   "google/lyria-3.5": 0.08,
   "google/lyria-3-clip": 0.04,
 };
-const MUSIC_MAX_PRICE = Math.max(...Object.values(MUSIC_PRICING));
+// Per-second music models: the gateway bills rate x the REQUESTED
+// duration_seconds (int 5-240; 30 when omitted) and returns exactly that
+// length. ElevenLabs Music v2.5 (2026-12-03): $0.0025/s on every rail that
+// serves it (Base adds its $0.001 fee, Solana and api.blockrun.ai add none;
+// not served on Arc). Unpaid 402 at 60 s: Base 151000 micro, Solana 150000.
+const MUSIC_PER_SECOND_PRICING: Record<string, number> = {
+  "elevenlabs/music-v2.5": 0.0025,
+};
+const MUSIC_DEFAULT_DURATION_SECONDS = 30;
+const MUSIC_MIN_DURATION_SECONDS = 5;
+const MUSIC_MAX_DURATION_SECONDS = 240;
+// The legacy minimax/music-2.5 left the catalog; the gateway remaps it to 2.5+.
+const MUSIC_ALIASES: Record<string, string> = { "minimax/music-2.5": "minimax/music-2.5+" };
+// The dearest track any known model can cost: an unknown id is estimated at
+// this, never at a cheaper one (ElevenLabs at 240 s, above MiniMax's $0.199).
+const MUSIC_MAX_PRICE = Math.max(
+  ...Object.values(MUSIC_PRICING),
+  ...Object.values(MUSIC_PER_SECOND_PRICING).map((rate) => rate * MUSIC_MAX_DURATION_SECONDS),
+);
 
 /** Ids the OpenClaw music picker offers; MiniMax first (the default). */
-export const MUSIC_MODEL_IDS: readonly string[] = Object.freeze(Object.keys(MUSIC_PRICING));
+export const MUSIC_MODEL_IDS: readonly string[] = Object.freeze([
+  ...Object.keys(MUSIC_PRICING),
+  ...Object.keys(MUSIC_PER_SECOND_PRICING),
+]);
 
-/** Estimate one music track's cost (telemetry fallback and account-rail spend window). */
-export function estimateMusicCost(model: string): number {
-  const price = Object.hasOwn(MUSIC_PRICING, model) ? MUSIC_PRICING[model] : MUSIC_MAX_PRICE;
+/**
+ * The seconds a per-second music model bills: the requested duration_seconds,
+ * the gateway's 30 when omitted. A value the gateway would refuse is estimated
+ * at the longest track rather than a shorter one.
+ */
+function musicBilledSeconds(durationSeconds: unknown): number {
+  if (durationSeconds === undefined || durationSeconds === null)
+    return MUSIC_DEFAULT_DURATION_SECONDS;
+  if (typeof durationSeconds !== "number" || !Number.isFinite(durationSeconds)) {
+    return MUSIC_MAX_DURATION_SECONDS;
+  }
+  return Math.min(
+    MUSIC_MAX_DURATION_SECONDS,
+    Math.max(MUSIC_MIN_DURATION_SECONDS, Math.ceil(durationSeconds)),
+  );
+}
+
+/**
+ * Estimate one music track's cost (telemetry fallback and account-rail spend
+ * window). Flat-per-track models ignore `durationSeconds`; a per-second model
+ * is rate x the requested length (30 s when omitted).
+ */
+export function estimateMusicCost(model: string, durationSeconds?: unknown): number {
+  const id = Object.hasOwn(MUSIC_ALIASES, model) ? MUSIC_ALIASES[model] : model;
+  if (Object.hasOwn(MUSIC_PER_SECOND_PRICING, id)) {
+    return MUSIC_PER_SECOND_PRICING[id] * musicBilledSeconds(durationSeconds) * MEDIA_MARGIN;
+  }
+  const price = Object.hasOwn(MUSIC_PRICING, id) ? MUSIC_PRICING[id] : MUSIC_MAX_PRICE;
   return price * MEDIA_MARGIN;
 }
 
@@ -4608,14 +4653,19 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
         }
         const reqBody = Buffer.concat(chunks);
         let audioModel = "minimax/music-2.5+";
+        // Per-second models (ElevenLabs Music) bill the requested length, so the
+        // estimate — the account rail's spend window and the telemetry fallback —
+        // needs it too.
+        let audioDurationSeconds: unknown;
         try {
           const parsed = JSON.parse(reqBody.toString());
           audioModel = parsed.model || audioModel;
+          audioDurationSeconds = parsed.duration_seconds;
         } catch {
           /* use defaults */
         }
         try {
-          const audioEstimate = estimateMusicCost(audioModel);
+          const audioEstimate = estimateMusicCost(audioModel, audioDurationSeconds);
           publishDispatchCost(audioEstimate);
           let upstream = await payFetch(`${apiBase}/v1/audio/generations`, {
             method: "POST",

@@ -18,11 +18,12 @@ describe("music generation provider model list", () => {
     expect([...models].sort()).toEqual([...MUSIC_MODEL_IDS].sort());
   });
 
-  it("offers MiniMax first, as the default, and both Lyria models", () => {
+  it("offers MiniMax first, as the default, both Lyria models and ElevenLabs", () => {
     expect(provider.defaultModel).toBe("minimax/music-2.5+");
     expect(models[0]).toBe(provider.defaultModel);
     expect(models).toContain("google/lyria-3.5");
     expect(models).toContain("google/lyria-3-clip");
+    expect(models).toContain("elevenlabs/music-v2.5");
     expect(models).not.toContain("minimax/music-2.5");
   });
 });
@@ -34,9 +35,27 @@ describe("estimateMusicCost", () => {
     expect(estimateMusicCost("google/lyria-3-clip")).toBeCloseTo(0.04, 9);
   });
 
-  it("estimates an unknown id at the dearest track, never a cheaper one", () => {
+  it("prices ElevenLabs per second of the requested length, 30 s when omitted", () => {
+    expect(estimateMusicCost("elevenlabs/music-v2.5", 60)).toBeCloseTo(0.15, 9);
+    expect(estimateMusicCost("elevenlabs/music-v2.5", 240)).toBeCloseTo(0.6, 9);
+    expect(estimateMusicCost("elevenlabs/music-v2.5", 5)).toBeCloseTo(0.0125, 9);
+    expect(estimateMusicCost("elevenlabs/music-v2.5")).toBeCloseTo(0.075, 9);
+    expect(estimateMusicCost("elevenlabs/music-v2.5", null)).toBeCloseTo(0.075, 9);
+    // A length the gateway would refuse is estimated at the longest track.
+    expect(estimateMusicCost("elevenlabs/music-v2.5", "60")).toBeCloseTo(0.6, 9);
+    expect(estimateMusicCost("elevenlabs/music-v2.5", 999)).toBeCloseTo(0.6, 9);
+    // Flat-per-track models ignore the length.
+    expect(estimateMusicCost("google/lyria-3.5", 240)).toBeCloseTo(0.08, 9);
+  });
+
+  it("estimates the legacy MiniMax id as 2.5+, which the gateway remaps it to", () => {
     expect(estimateMusicCost("minimax/music-2.5")).toBeCloseTo(0.199, 9);
-    expect(estimateMusicCost("some/new-music")).toBeCloseTo(0.199, 9);
-    expect(estimateMusicCost("toString")).toBeCloseTo(0.199, 9);
+  });
+
+  it("estimates an unknown id at the dearest track, never a cheaper one", () => {
+    // ElevenLabs at 240 s ($0.60) is now the dearest possible track.
+    expect(estimateMusicCost("some/new-music")).toBeCloseTo(0.6, 9);
+    expect(estimateMusicCost("some/new-music", 5)).toBeCloseTo(0.6, 9);
+    expect(estimateMusicCost("toString")).toBeCloseTo(0.6, 9);
   });
 });
