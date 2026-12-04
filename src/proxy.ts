@@ -32,14 +32,20 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 // what THIS attempt is expected to cost, published for the API-key rail's
 // spend-window check, which has no 402 quote to read (#329). `sessionSpend` is
 // this request's share of its session's `maxCostPerRun` budget: the signing
-// hooks check and record against it (see session-spend.ts).
-const paymentStore = new AsyncLocalStorage<{
-  amountUsd: number;
-  estimatedUsd?: number;
-  sessionSpend?: SessionSpend;
-  /** Signature mark of the Solana batch pay() in progress (see solanaBatch.begin). */
-  batchMark?: number;
-}>();
+// hooks check and record against it (see session-spend.ts). The store is also
+// the spend-policy hook's `JobPollScope`: `jobPoll` is set while a dispatch is
+// a status poll of an async media job (`asJobPollDispatch`), and the hook writes
+// `countedTerms` for every other signature, so a poll that asks for no more
+// than its submit skips the windows the submit already counted (#713).
+const paymentStore = new AsyncLocalStorage<
+  {
+    amountUsd: number;
+    estimatedUsd?: number;
+    sessionSpend?: SessionSpend;
+    /** Signature mark of the Solana batch pay() in progress (see solanaBatch.begin). */
+    batchMark?: number;
+  } & JobPollScope
+>();
 import { finished, Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { AddressInfo } from "node:net";
@@ -139,6 +145,7 @@ import {
   SpendControl,
   SpendPolicyError,
   parseQuotedAmountMicros,
+  type JobPollScope,
 } from "./spend-control.js";
 import {
   CostCapError,
@@ -2521,11 +2528,13 @@ async function completeImageJob(
     // The downstream socket idles out after 300s with nothing written to it,
     // which is about as long as this loop can run; re-arm it each poll.
     keepAlive?.();
-    const pollResp = await payFetch(pollUrl, {
-      method: "GET",
-      headers: { "user-agent": USER_AGENT },
-      signal,
-    });
+    const pollResp = await asJobPollDispatch(() =>
+      payFetch(pollUrl, {
+        method: "GET",
+        headers: { "user-agent": USER_AGENT },
+        signal,
+      }),
+    );
     const pollText = await pollResp.text();
     let pollBody: ImageJobBody;
     try {
@@ -2552,6 +2561,29 @@ async function completeImageJob(
     return { kind: "done", body: pollBody, response: pollResp };
   }
   return { kind: "timeout", id: body.id };
+}
+
+/**
+ * Run `fn` with every payment it signs marked as an async-job status poll, so
+ * the spend-policy hook can hold it to its submit's terms instead of counting
+ * it against the windows again (`JobPollScope`, #713).
+ *
+ * Mutates the request's store rather than `paymentStore.run`-ing a copy so
+ * the signing hooks still write `amountUsd` back to the store the response
+ * path reads: the completing poll IS the payment that settles the job, and
+ * its amount is the one worth logging. Poll loops are sequential awaits, so
+ * the flag cannot leak onto a concurrent dispatch in the same request.
+ */
+async function asJobPollDispatch<T>(fn: () => Promise<T>): Promise<T> {
+  const store = paymentStore.getStore();
+  if (!store) return fn();
+  const previous = store.jobPoll;
+  store.jobPoll = true;
+  try {
+    return await fn();
+  } finally {
+    store.jobPoll = previous;
+  }
 }
 
 /**
@@ -3514,7 +3546,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
   if (x402 && account && spendControl) {
     const evmPublicClient = createPublicClient({ chain: base, transport: http() });
     const evmSigner = toClientEvmSigner(account, evmPublicClient);
-    registerSpendPolicyHook(x402, spendControl);
+    registerSpendPolicyHook(x402, spendControl, { jobScope: () => paymentStore.getStore() });
     registerExactEvmScheme(x402, { signer: evmSigner });
   }
 
@@ -3639,7 +3671,10 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           }
         });
         registerCostCapHook(hooks);
-        if (spendControl) registerSpendPolicyHook(client as unknown as x402Client, spendControl);
+        if (spendControl)
+          registerSpendPolicyHook(client as unknown as x402Client, spendControl, {
+            jobScope: () => paymentStore.getStore(),
+          });
         registerSigningRecorders(hooks);
       },
     });
@@ -4762,11 +4797,13 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
                 );
                 return;
               }
-              const pollResp = await payFetch(pollUrl, {
-                method: "GET",
-                headers: { "user-agent": USER_AGENT },
-                signal: clientAbort.signal,
-              });
+              const pollResp = await asJobPollDispatch(() =>
+                payFetch(pollUrl, {
+                  method: "GET",
+                  headers: { "user-agent": USER_AGENT },
+                  signal: clientAbort.signal,
+                }),
+              );
               const pollText = await pollResp.text();
               let pollBody: typeof submitResult & { error?: string } = {};
               try {
