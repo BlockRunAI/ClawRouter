@@ -4,6 +4,36 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.342 — December 3, 2026
+
+### Added
+
+- **ElevenLabs Music v2.5 in the OpenClaw music picker.** The BlockRun music
+  provider offers `elevenlabs/music-v2.5` after the Lyria models. It returns
+  exactly `duration_seconds` (5-240, 30 when omitted) and is priced per second
+  of it: $0.0025 a second, plus Base's $0.001 fee. It is served on Base,
+  Solana and the API-key rail, not on Arc. It takes no lyrics, so the provider
+  marks it `supportsLyricsByModel: false` and OpenClaw drops lyrics for it
+  instead of sending a request the gateway refuses with a 400 (#721).
+
+### Fixed
+
+- **Music estimates follow the requested length.**
+  `estimateMusicCost(model, durationSeconds)` prices ElevenLabs at $0.0025 x
+  the requested seconds (30 when omitted; a value the gateway would refuse is
+  estimated at 240). The audio route reads `duration_seconds` from the body,
+  so the API-key rail's spend window checks and books the per-duration price.
+  An unknown id is now estimated at the dearest possible track, ElevenLabs at
+  240 s ($0.60), and the legacy `minimax/music-2.5` is an alias of 2.5+ at
+  $0.199.
+
+### Docs
+
+- The README puts Quick Start first, adds a Music Generation section and a
+  contributor wall, and fixes stale facts (#723).
+
+---
+
 ## v0.12.341 — December 3, 2026
 
 ### Added
