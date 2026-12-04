@@ -1520,17 +1520,28 @@ export function buildMusicGenerationProvider(): MusicGenerationProviderPlugin {
     label: "BlockRun",
     defaultModel: "minimax/music-2.5+",
     // What the gateways serve (2026-12-03): MiniMax Music 2.5+ (default, ~3 min
-    // song), Google Lyria 3.5 (length follows duration roughly) and Lyria 3
-    // Clip (always 30s). minimax/music-2.5 left blockrun's catalog; the gateway
+    // song), Google Lyria 3.5 (length follows duration roughly), Lyria 3
+    // Clip (always 30s) and ElevenLabs Music v2.5 (exactly duration_seconds,
+    // priced per second, no lyrics: the gateway 400s them before any payment;
+    // not on Arc, like Lyria). minimax/music-2.5 left blockrun's catalog; the gateway
     // remaps pinned callers to music-2.5+, so the picker does not offer it.
     // Hand-written, like the image list, because the lifecycle tests fully
     // mock ./proxy.js; src/index.music-provider.test.ts pins it to
     // MUSIC_MODEL_IDS (proxy.ts MUSIC_PRICING).
-    models: ["minimax/music-2.5+", "google/lyria-3.5", "google/lyria-3-clip"],
+    models: [
+      "minimax/music-2.5+",
+      "google/lyria-3.5",
+      "google/lyria-3-clip",
+      "elevenlabs/music-v2.5",
+    ],
     capabilities: {
       maxTracks: 1,
       maxDurationSeconds: 240,
       supportsLyrics: true,
+      // ElevenLabs Music takes no lyrics (the gateway 400s them before any
+      // payment). OpenClaw reads this per-model override and drops the lyrics
+      // as an ignored override instead of sending them.
+      supportsLyricsByModel: { "elevenlabs/music-v2.5": false },
       supportsInstrumental: true,
       supportsDuration: true,
       supportsFormat: true,
