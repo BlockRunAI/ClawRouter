@@ -16,7 +16,8 @@ import { startProxy, type ProxyHandle } from "./proxy.js";
  * `Response.ok` is true for 202, so before v0.12.339 the wallet-rail
  * /v1/images/image2image handler and the /img2img chat command returned the
  * job envelope as a success with no image in it. gpt-image-2 — the Solana
- * default edit model since v0.12.339 — is exactly such a slow model.
+ * default edit model since v0.12.339, and every gateway's since gpt-image-1
+ * was retired — is exactly such a slow model.
  */
 
 // 1x1 PNG.
@@ -144,8 +145,8 @@ describe("image edit slow path (202 + poll_url)", () => {
     expect(url).toMatch(/^http:\/\/localhost:\d+\/images\//);
     savedFiles.push(join(IMAGE_DIR, url.split("/images/")[1]!));
     expect(polls).toBe(2);
-    // Not the Solana gateway, so the default stays the cheapest edit model.
-    expect(submittedModel).toBe("openai/gpt-image-1");
+    // No model named: the default edit model, the same on every gateway.
+    expect(submittedModel).toBe("openai/gpt-image-2");
   }, 20_000);
 
   it("reports a failed job as a failure, not as an empty success", async () => {
@@ -184,7 +185,7 @@ describe("image edit slow path (202 + poll_url)", () => {
     expect(text).not.toContain("returned no results");
     expect(text).not.toContain("Image editing failed");
     expect(polls).toBe(2);
-    expect(submittedModel).toBe("openai/gpt-image-1");
+    expect(submittedModel).toBe("openai/gpt-image-2");
   }, 20_000);
 });
 

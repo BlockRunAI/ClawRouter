@@ -150,7 +150,7 @@ const PAID_ROUTES: Array<[string, () => { path: string; body: unknown }]> = [
     "/v1/images/generations",
     () => ({
       path: "/v1/images/generations",
-      body: { model: "openai/gpt-image-1", prompt: "apple" },
+      body: { model: "openai/gpt-image-2", prompt: "apple" },
     }),
   ],
   [

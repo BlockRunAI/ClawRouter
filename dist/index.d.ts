@@ -205,6 +205,8 @@ type MusicGenerationProviderCapabilities = {
     maxTracks?: number;
     maxDurationSeconds?: number;
     supportsLyrics?: boolean;
+    /** Per-model override of supportsLyrics (OpenClaw drops lyrics for a model mapped to false). */
+    supportsLyricsByModel?: Readonly<Record<string, boolean>>;
     supportsInstrumental?: boolean;
     supportsDuration?: boolean;
     supportsFormat?: boolean;

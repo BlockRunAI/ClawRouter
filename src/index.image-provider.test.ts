@@ -4,12 +4,11 @@ import { describe, expect, it } from "vitest";
 
 import { buildImageGenerationProvider } from "./index.js";
 import { PARTNER_SERVICES } from "./partners/registry.js";
-import { PAYMENT_CHAIN_GATEWAYS } from "./payment-chain.js";
 import {
+  DEFAULT_IMAGE_EDIT_MODEL,
   IMAGE_MODEL_ALIASES,
   IMAGE_MODEL_IDS,
   IMAGE_MODEL_SIZES,
-  defaultImageEditModel,
 } from "./proxy.js";
 
 /**
@@ -124,7 +123,17 @@ describe("image catalog parity with blockrun", () => {
     const published = JSON.parse(readFileSync("brand-numbers.json", "utf8")) as {
       models: { image: number };
     };
-    expect(IMAGE_MODEL_IDS).toHaveLength(published.models.image);
+    // Ids this repo dropped before blockrun's published count did. GPT Image 1
+    // left every client before the gateways retired it (blockrun spec
+    // 2026-12-04-gpt-image-1-retire, D5: clients ship first), so until
+    // brand-numbers.json is refreshed after that deploy the published count
+    // (16) still includes it. When the refresh brings models.image to 15 this
+    // test fails on purpose: empty the list then.
+    const RETIRED_AHEAD_OF_PUBLISHED = ["openai/gpt-image-1"];
+    expect(
+      IMAGE_MODEL_IDS,
+      "if brand-numbers.json was just refreshed, empty RETIRED_AHEAD_OF_PUBLISHED",
+    ).toHaveLength(published.models.image - RETIRED_AHEAD_OF_PUBLISHED.length);
   });
 });
 
@@ -150,31 +159,29 @@ describe("partner registry image generation entry", () => {
   });
 });
 
-describe("default image edit model per rail", () => {
-  it("is gpt-image-1 on Base and Arc, which still serve it", () => {
-    expect(defaultImageEditModel(PAYMENT_CHAIN_GATEWAYS.base)).toBe("openai/gpt-image-1");
-    expect(defaultImageEditModel(PAYMENT_CHAIN_GATEWAYS.arc)).toBe("openai/gpt-image-1");
-    expect(defaultImageEditModel("https://api.blockrun.ai")).toBe("openai/gpt-image-1");
+describe("default image edit model", () => {
+  it("is gpt-image-2 on every gateway, now that gpt-image-1 is retired", () => {
+    // gpt-image-1 was the default everywhere but Solana. Its provider shut it
+    // down on 2026-10-23 and every gateway retires it (Solana on 2026-11-24,
+    // the rest per blockrun spec 2026-12-04-gpt-image-1-retire), so an
+    // unpinned edit must not land on it anywhere.
+    expect(DEFAULT_IMAGE_EDIT_MODEL).toBe("openai/gpt-image-2");
   });
 
-  it("is gpt-image-2 on Solana, which retired gpt-image-1 on 2026-11-24", () => {
-    // sol.blockrun.ai answers 400 "Model openai/gpt-image-1 is not available"
-    // on image2image and generations alike, so a fixed gpt-image-1 default
-    // failed every unpinned edit on the default rail for new installs.
-    expect(defaultImageEditModel(PAYMENT_CHAIN_GATEWAYS.solana)).toBe("openai/gpt-image-2");
-    expect(defaultImageEditModel(`${PAYMENT_CHAIN_GATEWAYS.solana}/`)).toBe("openai/gpt-image-2");
-    expect(defaultImageEditModel("https://sol.blockrun.ai:443/api")).toBe("openai/gpt-image-2");
-    expect(defaultImageEditModel("https://SOL.blockrun.ai/api/")).toBe("openai/gpt-image-2");
-    expect(defaultImageEditModel("https://sol.blockrun.ai.evil.example/api")).toBe(
-      "openai/gpt-image-1",
-    );
+  it("is an id the gateway can price and accepts a mask", () => {
+    expect(IMAGE_MODEL_IDS).toContain(DEFAULT_IMAGE_EDIT_MODEL);
+    expect(DEFAULT_IMAGE_EDIT_MODEL.startsWith("openai/")).toBe(true); // masks are OpenAI-only upstream
   });
+});
 
-  it("is always an id the gateway can price and accepts a mask", () => {
-    for (const base of Object.values(PAYMENT_CHAIN_GATEWAYS)) {
-      const id = defaultImageEditModel(base);
-      expect(IMAGE_MODEL_IDS).toContain(id);
-      expect(id.startsWith("openai/")).toBe(true); // masks are OpenAI-only upstream
-    }
+describe("retired gpt-image-1", () => {
+  it("is not offered, priced or aliased", () => {
+    // An alias would either swap in another model under the old name or send
+    // a guaranteed 400; with none, `--model gpt-image-1` reaches the gateway
+    // as typed and the caller gets its `model_retired` answer.
+    expect(IMAGE_MODEL_IDS).not.toContain("openai/gpt-image-1");
+    expect(Object.values(IMAGE_MODEL_ALIASES)).not.toContain("openai/gpt-image-1");
+    expect(IMAGE_MODEL_ALIASES["gpt-image-1"]).toBeUndefined();
+    expect(IMAGE_MODEL_ALIASES["gpt-image"]).toBe("openai/gpt-image-2");
   });
 });
