@@ -166,6 +166,16 @@ function cloneLimits(limits: SpendLimits): SpendLimits {
  * the estimated cost. EVM `payTo` values matching `0x` + 40 hex are compared
  * case-insensitively; anything else (including Solana base58) is exact-match.
  */
+/** Options for `SpendControl.check` / `checkAmount`. */
+export type AmountCheckOptions = {
+  /**
+   * `false` skips the hourly / daily / session windows; the policy file, the
+   * counterparty lists and the per-request cap still apply. Only for a payment
+   * whose amount the windows have already counted (see `JobPollScope`).
+   */
+  windows?: boolean;
+};
+
 export interface CounterpartyInfo {
   payTo?: string;
   network?: string;
@@ -576,7 +586,11 @@ export class SpendControl {
     this.limitsDirty = false;
   }
 
-  check(estimatedCost: number, counterparty?: CounterpartyInfo): CheckResult {
+  check(
+    estimatedCost: number,
+    counterparty?: CounterpartyInfo,
+    options?: AmountCheckOptions,
+  ): CheckResult {
     if (this.policyFileBroken !== undefined) {
       return {
         allowed: false,
@@ -652,7 +666,7 @@ export class SpendControl {
       }
     }
 
-    return this.checkAmount(estimatedCost);
+    return this.checkAmount(estimatedCost, options);
   }
 
   /**
@@ -669,7 +683,7 @@ export class SpendControl {
    * They are vacuous there rather than missing, which is why `check()` layers
    * them on top of this instead of the other way round.
    */
-  checkAmount(estimatedCost: number): CheckResult {
+  checkAmount(estimatedCost: number, options?: AmountCheckOptions): CheckResult {
     // Repeated from `check()` so this stays fail-closed when called directly:
     // a policy we could not read is not a policy that allows everything.
     if (this.policyFileBroken !== undefined) {
@@ -695,6 +709,11 @@ export class SpendControl {
         };
       }
     }
+
+    // A payment the windows already counted (an async job's status poll, see
+    // registerSpendPolicyHook) is held to the policy file and the per-request
+    // cap, never to the windows a second time.
+    if (options?.windows === false) return { allowed: true };
 
     if (this.limits.hourly !== undefined) {
       const hourlySpent = this.getSpendingInWindow(now - HOUR_MS, now, now);
@@ -1183,6 +1202,60 @@ export function assertSpendPolicyAllows(
 }
 
 /**
+ * The terms one signature was counted against the amount windows at: the
+ * payee, network, asset and raw amount it authorized.
+ */
+export type CountedTerms = {
+  payTo: string;
+  network: string;
+  asset: string;
+  amountMicros: bigint;
+};
+
+/**
+ * Per-request state that lets an async media job's status polls ride on the
+ * count its submit already made (#713). The proxy keeps one per request (its
+ * `paymentStore`) and hands it to `registerSpendPolicyHook`.
+ */
+export type JobPollScope = {
+  /** True while the dispatch in flight is a status poll of an async job. */
+  jobPoll?: boolean;
+  /**
+   * Terms of the last non-poll signature signed in this request: for a poll,
+   * the job's submit. Written by the hook, read back for the polls.
+   */
+  countedTerms?: CountedTerms;
+};
+
+/** The terms a quote names, or undefined when any of them is missing or unreadable. */
+function quotedTerms(selected: QuotedRequirements): CountedTerms | undefined {
+  const raw = selected.amount ?? selected.maxAmountRequired;
+  if (typeof raw !== "string" || !CANONICAL_AMOUNT.test(raw)) return undefined;
+  if (!selected.payTo || !selected.network || !selected.asset) return undefined;
+  return {
+    payTo: normalizePayee(selected.payTo),
+    network: normalizeNetwork(selected.network),
+    asset: normalizePayee(selected.asset),
+    amountMicros: BigInt(raw),
+  };
+}
+
+/**
+ * True when a poll's quote asks for nothing beyond what its job's submit was
+ * counted at: same payee, network and asset, and no more money.
+ */
+function coveredByCountedTerms(selected: QuotedRequirements, counted: CountedTerms): boolean {
+  const quoted = quotedTerms(selected);
+  return (
+    quoted !== undefined &&
+    quoted.payTo === counted.payTo &&
+    quoted.network === counted.network &&
+    quoted.asset === counted.asset &&
+    quoted.amountMicros <= counted.amountMicros
+  );
+}
+
+/**
  * Register the fail-closed spend-policy hook on an x402 client.
  *
  * Reservations are keyed on the `selectedRequirements` object, which
@@ -1190,30 +1263,65 @@ export function assertSpendPolicyAllows(
  * the same `createPaymentPayload` call, so concurrent payments never settle
  * each other's reservation.
  *
- * `options.isJobPoll` marks the signatures that are NOT new charges: the
- * status polls of an async media job. The job's submit already counted once
- * against the windows, and the gateway settles on the completing poll, so
- * counting every poll signature charged a slow job once per pending poll:
- * a ~5 minute job polled every 3s spent its quote ~100 times and later polls
+ * `options.jobScope` returns the request's `JobPollScope`. It exists for the
+ * status polls of an async media job, which are NOT new charges: each pending
+ * poll gets its own 402 and its own signature, while the gateway settles once,
+ * on the completing poll. Counting every poll charged a slow job once per
+ * pending poll (a ~5 minute job polled every 3s, ~100 times), and later polls
  * were refused before they could collect a job that was already paid for
  * (#713). The API-key rail gets the same exemption from `withSpendPolicy`,
- * which treats an unpublished dispatch (a status poll) as non-billable. A
- * poll is still signed (it carries the payment that settles the job); it
- * just does not reserve, settle, or check against the windows again.
+ * which treats an unpublished dispatch (a status poll) as non-billable.
+ *
+ * The exemption is narrow. A poll skips only the hourly / daily / session
+ * windows, and only when its quote is covered by the terms its submit was
+ * counted at (same payee, network and asset, no larger amount). It still goes
+ * through the policy file, the counterparty lists and the per-request cap. A
+ * poll that is not covered, or that has no counted submit to ride on, is
+ * checked and counted like any other payment, so the windows are never
+ * exceeded by a poll.
  */
 export function registerSpendPolicyHook(
   x402: x402Client,
   control: SpendControl,
-  options?: { isJobPoll?: () => boolean },
+  options?: { jobScope?: () => JobPollScope | undefined },
 ): void {
-  const reservations = new WeakMap<object, string>();
+  const pending = new WeakMap<
+    object,
+    { reservationId?: string; scope?: JobPollScope; terms?: CountedTerms }
+  >();
 
   x402.onBeforePaymentCreation(async (ctx) => {
-    if (options?.isJobPoll?.()) return;
+    const key = ctx.selectedRequirements as unknown as object;
     const selected = ctx.selectedRequirements as unknown as QuotedRequirements;
+    const scope = options?.jobScope?.();
+
+    if (
+      scope?.jobPoll &&
+      scope.countedTerms !== undefined &&
+      control.hasAggregateLimits() &&
+      coveredByCountedTerms(selected, scope.countedTerms)
+    ) {
+      // Covered, so the amount parses (quotedTerms checked it).
+      const result = control.check(
+        parseQuotedAmountUsd(selected) ?? 0,
+        { payTo: selected.payTo, network: selected.network, asset: selected.asset },
+        { windows: false },
+      );
+      if (!result.allowed) {
+        throw new SpendPolicyError(result.reason ?? "blocked by spend policy", {
+          blockedBy: result.blockedBy,
+          blockedByPolicy: result.blockedByPolicy,
+        });
+      }
+      // No reservation: the submit's count stands for the whole job.
+      return;
+    }
+
     const reservationId = assertSpendPolicyAllows(control, selected);
-    if (reservationId !== undefined) {
-      reservations.set(ctx.selectedRequirements as unknown as object, reservationId);
+    // A poll never becomes the terms later polls are measured against.
+    const terms = scope && !scope.jobPoll ? quotedTerms(selected) : undefined;
+    if (reservationId !== undefined || terms !== undefined) {
+      pending.set(key, { reservationId, scope, terms });
     }
   });
 
@@ -1222,21 +1330,22 @@ export function registerSpendPolicyHook(
   // settles upstream still counts against the window.
   x402.onAfterPaymentCreation(async (ctx) => {
     const key = ctx.selectedRequirements as unknown as object;
-    const id = reservations.get(key);
-    if (id !== undefined) {
-      reservations.delete(key);
-      control.settleReservation(id, { action: "x402 payment" });
+    const entry = pending.get(key);
+    if (entry === undefined) return;
+    pending.delete(key);
+    if (entry.reservationId !== undefined) {
+      control.settleReservation(entry.reservationId, { action: "x402 payment" });
     }
+    if (entry.scope && entry.terms) entry.scope.countedTerms = entry.terms;
   });
 
   // Never signed: release, or the window drains on failures that cost nothing.
   x402.onPaymentCreationFailure(async (ctx) => {
     const key = ctx.selectedRequirements as unknown as object;
-    const id = reservations.get(key);
-    if (id !== undefined) {
-      reservations.delete(key);
-      control.releaseReservation(id);
-    }
+    const entry = pending.get(key);
+    if (entry === undefined) return;
+    pending.delete(key);
+    if (entry.reservationId !== undefined) control.releaseReservation(entry.reservationId);
   });
 }
 

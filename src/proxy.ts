@@ -32,22 +32,20 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 // what THIS attempt is expected to cost, published for the API-key rail's
 // spend-window check, which has no 402 quote to read (#329). `sessionSpend` is
 // this request's share of its session's `maxCostPerRun` budget: the signing
-// hooks check and record against it (see session-spend.ts).
-const paymentStore = new AsyncLocalStorage<{
-  amountUsd: number;
-  estimatedUsd?: number;
-  sessionSpend?: SessionSpend;
-  /** Signature mark of the Solana batch pay() in progress (see solanaBatch.begin). */
-  batchMark?: number;
-  /**
-   * Set while a dispatch is a status poll of an async media job. The job's
-   * submit already counted once against the spend windows; the gateway
-   * settles on the completing poll, so the poll's own signature must not
-   * reserve, settle, or check again (#713). Read by the spend-policy hook
-   * through `isJobPollDispatch` below.
-   */
-  jobPoll?: boolean;
-}>();
+// hooks check and record against it (see session-spend.ts). The store is also
+// the spend-policy hook's `JobPollScope`: `jobPoll` is set while a dispatch is
+// a status poll of an async media job (`asJobPollDispatch`), and the hook writes
+// `countedTerms` for every other signature, so a poll that asks for no more
+// than its submit skips the windows the submit already counted (#713).
+const paymentStore = new AsyncLocalStorage<
+  {
+    amountUsd: number;
+    estimatedUsd?: number;
+    sessionSpend?: SessionSpend;
+    /** Signature mark of the Solana batch pay() in progress (see solanaBatch.begin). */
+    batchMark?: number;
+  } & JobPollScope
+>();
 import { finished, Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { AddressInfo } from "node:net";
@@ -147,6 +145,7 @@ import {
   SpendControl,
   SpendPolicyError,
   parseQuotedAmountMicros,
+  type JobPollScope,
 } from "./spend-control.js";
 import {
   CostCapError,
@@ -2543,16 +2542,9 @@ async function completeImageJob(
 }
 
 /**
- * True while the dispatch in flight is a status poll of an async media job.
- * Passed to `registerSpendPolicyHook` so a poll's x402 signature is exempt
- * from the amount windows (see `paymentStore.jobPoll` and #713).
- */
-function isJobPollDispatch(): boolean {
-  return paymentStore.getStore()?.jobPoll === true;
-}
-
-/**
- * Run `fn` with every payment it signs marked as an async-job status poll.
+ * Run `fn` with every payment it signs marked as an async-job status poll, so
+ * the spend-policy hook can hold it to its submit's terms instead of counting
+ * it against the windows again (`JobPollScope`, #713).
  *
  * Mutates the request's store rather than `paymentStore.run`-ing a copy so
  * the signing hooks still write `amountUsd` back to the store the response
@@ -3532,7 +3524,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
   if (x402 && account && spendControl) {
     const evmPublicClient = createPublicClient({ chain: base, transport: http() });
     const evmSigner = toClientEvmSigner(account, evmPublicClient);
-    registerSpendPolicyHook(x402, spendControl, { isJobPoll: isJobPollDispatch });
+    registerSpendPolicyHook(x402, spendControl, { jobScope: () => paymentStore.getStore() });
     registerExactEvmScheme(x402, { signer: evmSigner });
   }
 
@@ -3659,7 +3651,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
         registerCostCapHook(hooks);
         if (spendControl)
           registerSpendPolicyHook(client as unknown as x402Client, spendControl, {
-            isJobPoll: isJobPollDispatch,
+            jobScope: () => paymentStore.getStore(),
           });
         registerSigningRecorders(hooks);
       },

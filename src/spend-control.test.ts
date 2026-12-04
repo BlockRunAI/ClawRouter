@@ -21,6 +21,7 @@ import {
   SpendPolicyError,
   CAIP2_BASE,
   CAIP2_SOLANA_MAINNET,
+  type JobPollScope,
 } from "./spend-control.js";
 
 function createControl(nowMs = Date.now()) {
@@ -792,45 +793,115 @@ describe("x402 onBeforePaymentCreation spend policy", () => {
     expect((err as SpendPolicyError).blockedByPolicy).toBe("blockedPayees");
   });
 
-  it("does not count async-job status polls against the amount windows (#713)", async () => {
-    // A slow media job polls every ~3s for up to ~5min. Each poll gets its own
-    // 402 and its own signature; counting every one drained the window and
-    // refused the poll that would have collected an already-paid job.
-    let signerCalls = 0;
-    let isPoll = false;
-    const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
-    control.setLimit("hourly", 0.025);
-    const client = new x402Client().setSpendControls(false); // as the proxy builds it: ClawRouter enforces its own limits
-    registerSpendPolicyHook(client, control, { isJobPoll: () => isPoll });
-    client.register(CAIP2_BASE, {
-      scheme: "exact",
-      async createPaymentPayload() {
-        signerCalls += 1;
-        return { x402Version: 2, payload: {} };
-      },
+  describe("async-job status polls (#713)", () => {
+    const payee = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const other = "0xcccccccccccccccccccccccccccccccccccccccc";
+
+    // A client as the proxy builds it, with a per-request JobPollScope the
+    // test drives the way `asJobPollDispatch` does.
+    function setup(hourly = 0.025) {
+      const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
+      control.setLimit("hourly", hourly);
+      const scope: JobPollScope = {};
+      const client = new x402Client().setSpendControls(false);
+      registerSpendPolicyHook(client, control, { jobScope: () => scope });
+      const signer = { calls: 0 };
+      client.register(CAIP2_BASE, {
+        scheme: "exact",
+        async createPaymentPayload() {
+          signer.calls += 1;
+          return { x402Version: 2, payload: {} };
+        },
+      });
+      const poll = async (amount: string, payTo = payee) => {
+        scope.jobPoll = true;
+        try {
+          return await payment(client, amount, payTo);
+        } finally {
+          scope.jobPoll = false;
+        }
+      };
+      return { control, scope, client, signer, poll };
+    }
+
+    it("does not count polls covered by the submit against the windows", async () => {
+      // A slow media job polls every ~3s for up to ~5min. Each poll gets its own
+      // 402 and its own signature; counting every one drained the window and
+      // refused the poll that would have collected an already-paid job.
+      const { control, client, signer, poll } = setup();
+      // The submit is the one billable signature: $0.01 of the $0.025 window.
+      await payment(client, "10000", payee);
+      expect(control.getSpending("hourly")).toBe(0.01);
+
+      // Three polls would have pushed hourly spend to $0.04 and been refused.
+      for (let i = 0; i < 3; i += 1) await poll("10000");
+      expect(signer.calls).toBe(4);
+      expect(control.getSpending("hourly")).toBe(0.01);
+      expect(control.getHistory()).toHaveLength(1);
+
+      // The window still governs real spend: a $0.03 billable quote does not
+      // fit the $0.015 that remains and is refused before signing.
+      await expect(payment(client, "30000", payee)).rejects.toThrow(/Payment creation aborted/);
+      expect(signer.calls).toBe(4);
     });
 
-    const payee = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    // The submit is the one billable signature: $0.01 of the $0.025 window.
-    await payment(client, "10000", payee);
-    expect(control.getSpending("hourly")).toBe(0.01);
-
-    // Pending polls still sign (they carry the payment that settles the job)
-    // but they must not reserve, settle, or check against the windows. Three
-    // of them would have pushed hourly spend to $0.04 and been refused.
-    for (let i = 0; i < 3; i += 1) {
-      isPoll = true;
+    it("checks and counts a poll that asks for more than its submit", async () => {
+      // Exempting every poll let a poll quote any amount past the windows:
+      // the wallet would sign $1000 while history recorded only the submit.
+      const { control, client, signer, poll } = setup();
       await payment(client, "10000", payee);
-      isPoll = false;
-    }
-    expect(signerCalls).toBe(4);
-    expect(control.getSpending("hourly")).toBe(0.01);
-    expect(control.getHistory()).toHaveLength(1);
+      await expect(poll("1000000000")).rejects.toThrow(/Payment creation aborted/);
+      expect(signer.calls).toBe(1);
 
-    // The window still governs real spend: a $0.03 billable quote does not
-    // fit the $0.015 that remains and is refused before signing.
-    await expect(payment(client, "30000", payee)).rejects.toThrow(/Payment creation aborted/);
-    expect(signerCalls).toBe(4);
+      // A larger poll that does fit the window is signed and counted, so the
+      // windows hold every signature the job's submit did not cover.
+      await poll("12000");
+      expect(signer.calls).toBe(2);
+      expect(control.getSpending("hourly")).toBeCloseTo(0.022, 6);
+    });
+
+    it("checks and counts a poll to another payee, network or asset", async () => {
+      const { control, client, signer, poll } = setup(0.015);
+      await payment(client, "10000", payee);
+      // Same amount, different payee: not the job's terms, so the window
+      // applies, and $0.01 more does not fit the $0.005 that remains.
+      await expect(poll("10000", other)).rejects.toThrow(/Payment creation aborted/);
+      expect(signer.calls).toBe(1);
+      expect(control.getSpending("hourly")).toBe(0.01);
+    });
+
+    it("counts polls that have no counted submit to ride on", async () => {
+      const { control, signer, poll } = setup();
+      await poll("10000");
+      await poll("10000");
+      expect(signer.calls).toBe(2);
+      expect(control.getSpending("hourly")).toBe(0.02);
+      await expect(poll("10000")).rejects.toThrow(/Payment creation aborted/);
+    });
+
+    it("still applies the counterparty lists and per-request cap to a covered poll", async () => {
+      const { control, client, signer, poll } = setup();
+      await payment(client, "10000", payee);
+      // The payee is blocked after the submit signed: the covered poll is
+      // refused, not waved through on the strength of the submit.
+      control.setPolicy("blockedPayees", [payee]);
+      await expect(poll("10000")).rejects.toThrow(/Payment creation aborted/);
+      control.clearPolicy("blockedPayees");
+
+      control.setLimit("perRequest", 0.005);
+      await expect(poll("10000")).rejects.toThrow(/Payment creation aborted/);
+      expect(signer.calls).toBe(1);
+    });
+
+    it("does not let a poll become the terms later polls are measured against", async () => {
+      const { control, client, scope, poll } = setup(1);
+      await payment(client, "10000", payee);
+      // An uncovered (larger) poll is counted, but the job's terms stay the submit's.
+      await poll("20000");
+      expect(scope.countedTerms?.amountMicros).toBe(10000n);
+      await poll("20000");
+      expect(control.getSpending("hourly")).toBeCloseTo(0.05, 6);
+    });
   });
 });
 
