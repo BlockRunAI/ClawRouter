@@ -1414,7 +1414,6 @@ export function buildImageGenerationProvider(): ImageGenerationProviderPlugin {
       "google/nano-banana-2-lite",
       "google/nano-banana-2.1",
       "google/nano-banana-pro",
-      "openai/gpt-image-1",
       "openai/gpt-image-2",
       "openai/gpt-image-2.5-flare",
       "openai/gpt-image-2.5-sunburst",
@@ -1433,7 +1432,7 @@ export function buildImageGenerationProvider(): ImageGenerationProviderPlugin {
         supportsAspectRatio: false,
         supportsResolution: false,
       },
-      // Edit is served for gpt-image-1, gpt-image-2, gpt-image-2.5-sunburst,
+      // Edit is served for gpt-image-2, gpt-image-2.5-sunburst,
       // gpt-image-2.6-sunburst and the five nano-banana models (blockrun
       // EDIT_SUPPORTED_MODELS; both Flares are rejected); OpenClaw's UI picks a
       // compatible model at edit time via /v1/images/image2image.

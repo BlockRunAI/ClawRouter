@@ -481,7 +481,7 @@ describe("proxy refuses cross-site and non-local requests", () => {
     const res = await send(
       "/v1/images/generations",
       { Origin: "https://evil.example", "Content-Type": "text/plain" },
-      JSON.stringify({ prompt: "x", model: "openai/gpt-image-1" }),
+      JSON.stringify({ prompt: "x", model: "openai/gpt-image-2" }),
     );
     expect(res.status).toBe(403);
     expect(paidHits).toBe(0);

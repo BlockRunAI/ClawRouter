@@ -2061,10 +2061,10 @@ const MEDIA_MARGIN = 1;
 // Image pricing table (must match server's IMAGE_MODELS in blockrun/src/lib/models.ts)
 // Server applies MEDIA_MARGIN on top of these prices.
 const IMAGE_PRICING: Record<string, { default: number; sizes?: Record<string, number> }> = {
-  "openai/gpt-image-1": {
-    default: 0.02,
-    sizes: { "1024x1024": 0.02, "1536x1024": 0.04, "1024x1536": 0.04 },
-  },
+  // openai/gpt-image-1 is gone: its provider shut it down on 2026-10-23 and
+  // the gateways retire it (blockrun spec 2026-12-04-gpt-image-1-retire), so
+  // it is not offered, aliased or defaulted here. An explicit request for it
+  // is forwarded unchanged and the gateway answers 400 `model_retired`.
   "openai/gpt-image-2": {
     default: 0.06,
     sizes: { "1024x1024": 0.06, "1536x1024": 0.12, "1024x1536": 0.12 },
@@ -2164,30 +2164,17 @@ export const IMAGE_MODEL_SIZES: readonly string[] = Object.freeze(
 
 /**
  * The edit model `/v1/images/image2image` and `/img2img` use when the caller
- * names none. gpt-image-1 is the cheapest edit model ($0.02) and Base and Arc
- * still serve it, but sol.blockrun.ai retired it on 2026-11-24 (blockrun-sol
- * #680) and answers 400 "not available" — and Solana is the default rail for
- * new installs, so the old fixed default failed every unpinned edit there.
- * On Solana the default is gpt-image-2: the cheapest model that gateway still
- * edits with that also takes a `mask`, so inpainting requests keep working.
+ * names none, on every gateway: the cheapest edit model that also takes a
+ * `mask`, so inpainting requests keep working.
+ *
+ * It used to be gpt-image-1 everywhere but Solana. That model's provider shut
+ * it down on 2026-10-23; sol.blockrun.ai retired it on 2026-11-24
+ * (blockrun-sol #680) and Base, Arc and the API-key rail retire it next
+ * (blockrun spec 2026-12-04-gpt-image-1-retire), after which every unpinned
+ * edit would have been refused. With one default left, the per-gateway
+ * switch is gone.
  */
-export function defaultImageEditModel(apiBase: string): string {
-  return isSameGateway(apiBase, PAYMENT_CHAIN_GATEWAYS.solana)
-    ? "openai/gpt-image-2"
-    : "openai/gpt-image-1";
-}
-
-/** Same origin and path, however spelled (`:443`, trailing slash, case of the host). */
-function isSameGateway(a: string, b: string): boolean {
-  try {
-    const x = new URL(a);
-    const y = new URL(b);
-    const path = (u: URL) => u.pathname.replace(/\/+$/, "");
-    return x.origin === y.origin && path(x) === path(y);
-  } catch {
-    return false;
-  }
-}
+export const DEFAULT_IMAGE_EDIT_MODEL = "openai/gpt-image-2";
 
 /**
  * Shorthand → full-id aliases for the `/cr-imagegen` chat command. Module-scope
@@ -2201,8 +2188,11 @@ export const IMAGE_MODEL_ALIASES: Record<string, string> = Object.freeze({
   "dall-e-3": "openai/gpt-image-2",
   dalle3: "openai/gpt-image-2",
   dalle: "openai/gpt-image-2",
-  "gpt-image": "openai/gpt-image-1",
-  "gpt-image-1": "openai/gpt-image-1",
+  // `gpt-image` follows the current OpenAI model. No `gpt-image-1` shorthand:
+  // that model is retired, and an alias would either swap the model silently
+  // or send a guaranteed 400. `--model gpt-image-1` is forwarded as typed, so
+  // the gateway's `model_retired` answer reaches the caller.
+  "gpt-image": "openai/gpt-image-2",
   "gpt-image-2": "openai/gpt-image-2",
   // No bare `gpt-image-2.5` / `gpt-image-2.6`: Flare and Sunburst are
   // different models at the same price, and neither is the obvious default.
@@ -4456,7 +4446,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
         // Resolve image/mask fields: file paths and URLs → data URIs
         let reqBody: string;
         // eslint-disable-next-line no-useless-assignment -- reassigned in try, used after catch
-        let img2imgModel = defaultImageEditModel(apiBase);
+        let img2imgModel = DEFAULT_IMAGE_EDIT_MODEL;
         // eslint-disable-next-line no-useless-assignment -- reassigned in try, used after catch
         let img2imgCost = 0;
         try {
@@ -4490,7 +4480,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             }
           }
           // Default model if not specified
-          if (!parsed.model) parsed.model = defaultImageEditModel(apiBase);
+          if (!parsed.model) parsed.model = DEFAULT_IMAGE_EDIT_MODEL;
           img2imgModel = parsed.model;
           img2imgCost = estimateImageCost(img2imgModel, parsed.size, parsed.n || 1);
           reqBody = JSON.stringify(parsed);
@@ -4533,8 +4523,8 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             return;
           }
           // Wallet rail: an edit past the 30s inline window comes back 202 +
-          // poll_url (gpt-image-2 — the Solana default — and the Sunbursts on a
-          // hard edit). `Response.ok` is true for 202, so without this the job
+          // poll_url (gpt-image-2 — the default edit model — and the Sunbursts
+          // on a hard edit). `Response.ok` is true for 202, so without this the job
           // envelope went back as a 200 with no image in it.
           const editJob = await completeImageJob(
             result,
@@ -6018,8 +6008,7 @@ async function proxyRequest(
             "  banana-2-lite     Google Nano Banana 2 Lite — $0.05/image",
             "  banana-2.1        Google Nano Banana 2.1 — $0.07/image",
             "  banana-pro        Google Gemini Pro — $0.10/image (up to 4K)",
-            "  gpt-image         OpenAI GPT Image 1 — $0.02/image (Base/Arc/API key; not Solana)",
-            "  gpt-image-2       OpenAI GPT Image 2 — $0.06/image",
+            "  gpt-image-2       OpenAI GPT Image 2 — $0.06/image (alias: gpt-image)",
             "  flare             OpenAI GPT Image 2.5 Flare (fast) — $0.28/image",
             "  sunburst          OpenAI GPT Image 2.5 Sunburst (precision) — $0.28/image",
             "  gpt-image-2.6-flare     GPT Image 2.6 Flare — $0.28/image",
@@ -6256,7 +6245,7 @@ async function proxyRequest(
       if (lastContent.startsWith("/img2img")) {
         const imgArgs = lastContent.slice("/img2img".length).trim();
 
-        let img2imgModel = defaultImageEditModel(apiBase);
+        let img2imgModel = DEFAULT_IMAGE_EDIT_MODEL;
         let img2imgSize = "1024x1024";
         let imagePath: string | null = null;
         let maskPath: string | null = null;
@@ -6286,8 +6275,7 @@ async function proxyRequest(
           // Shorthands for the models blockrun's image2image route accepts
           // (EDIT_SUPPORTED_MODELS). Flare is generation-only — the route 400s it.
           const IMG2IMG_ALIASES: Record<string, string> = {
-            "gpt-image": "openai/gpt-image-1",
-            "gpt-image-1": "openai/gpt-image-1",
+            "gpt-image": "openai/gpt-image-2",
             "gpt-image-2": "openai/gpt-image-2",
             sunburst: "openai/gpt-image-2.5-sunburst",
             "gpt-image-2.5-sunburst": "openai/gpt-image-2.5-sunburst",
@@ -6308,11 +6296,10 @@ async function proxyRequest(
           "Options:",
           "  --image <path>   Source image path (required)",
           "  --mask <path>    Mask image path (optional, white = area to edit)",
-          `  --model <model>  Model (default: ${defaultImageEditModel(apiBase).replace(/^openai\//, "")})`,
+          `  --model <model>  Model (default: ${DEFAULT_IMAGE_EDIT_MODEL.replace(/^openai\//, "")})`,
           "  --size <WxH>     Output size (default: 1024x1024)",
           "",
           "Models:",
-          "  gpt-image-1      OpenAI GPT Image 1 — $0.02/image (Base/Arc/API key; not Solana)",
           "  gpt-image-2      OpenAI GPT Image 2 — $0.06/image",
           "  sunburst         OpenAI GPT Image 2.5 Sunburst (precision edits) — $0.28/image",
           "  gpt-image-2.6-sunburst  GPT Image 2.6 Sunburst — $0.28/image",
@@ -6421,7 +6408,7 @@ async function proxyRequest(
           let img2imgResult = (await img2imgResponse.json()) as Img2ImgResult;
           let img2imgFailure: string | undefined;
           // An edit past the 30s inline window comes back 202 + poll_url on
-          // both rails (gpt-image-2 — the Solana default — and the Sunbursts).
+          // both rails (gpt-image-2 — the default edit model — and the Sunbursts).
           let img2imgSettled = img2imgResponse;
           if (img2imgResponse.ok) {
             const job = await completeImageJob(

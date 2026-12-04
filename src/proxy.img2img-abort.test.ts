@@ -60,7 +60,7 @@ describe("image2image upstream call on client abort", () => {
 
     const url = new URL(`${proxy.baseUrl}/v1/images/image2image`);
     const body = JSON.stringify({
-      model: "openai/gpt-image-1",
+      model: "openai/gpt-image-2",
       prompt: "make it blue",
       image: "data:image/png;base64,iVBORw0KGgo=",
     });
@@ -115,7 +115,7 @@ describe("image2image upstream call on client abort", () => {
     try {
       const url = new URL(`${proxy.baseUrl}/v1/images/image2image`);
       const body = JSON.stringify({
-        model: "openai/gpt-image-1",
+        model: "openai/gpt-image-2",
         prompt: "make it blue",
         image: `http://127.0.0.1:${imgAddr.port}/slow.png`,
       });
