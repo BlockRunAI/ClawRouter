@@ -893,6 +893,51 @@ describe("x402 onBeforePaymentCreation spend policy", () => {
       expect(signer.calls).toBe(1);
     });
 
+    it("gives polls no exemption from a submit the windows did not count", async () => {
+      // No aggregate window when the submit signed: nothing was recorded, so a
+      // window set afterwards must govern the job's polls in full.
+      const { control, client, signer, poll } = setup();
+      control.clearLimit("hourly");
+      await payment(client, "10000", payee);
+      control.setLimit("hourly", 0.005);
+      await expect(poll("10000")).rejects.toThrow(/Payment creation aborted/);
+      expect(signer.calls).toBe(1);
+    });
+
+    it("gives polls no exemption from a submit whose reservation expired", async () => {
+      let now = 1_000_000;
+      const control = new SpendControl({
+        storage: new InMemorySpendControlStorage(),
+        now: () => now,
+      });
+      control.setLimit("hourly", 0.015);
+      const scope: JobPollScope = {};
+      const client = new x402Client().setSpendControls(false);
+      registerSpendPolicyHook(client, control, { jobScope: () => scope });
+      // The signer outlives the reservation, and another payment's window read
+      // expires it, so the signature settles nothing.
+      client.register(CAIP2_BASE, {
+        scheme: "exact",
+        async createPaymentPayload() {
+          now += 3 * 60 * 1000;
+          control.getSpending("hourly");
+          return { x402Version: 2, payload: {} };
+        },
+      });
+      await payment(client, "10000", payee);
+      expect(control.getHistory()).toHaveLength(0);
+      expect(scope.countedTerms).toBeUndefined();
+    });
+
+    it("clears the terms when a later uncounted signature replaces the submit", async () => {
+      const { control, client, scope } = setup();
+      await payment(client, "10000", payee);
+      expect(scope.countedTerms?.amountMicros).toBe(10000n);
+      control.clearLimit("hourly");
+      await payment(client, "10000", payee);
+      expect(scope.countedTerms).toBeUndefined();
+    });
+
     it("does not let a poll become the terms later polls are measured against", async () => {
       const { control, client, scope, poll } = setup(1);
       await payment(client, "10000", payee);

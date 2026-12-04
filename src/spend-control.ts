@@ -825,11 +825,17 @@ export class SpendControl {
   }
 
   /** Convert a reservation into recorded spend (the payment was signed). */
-  settleReservation(id: string, metadata?: { model?: string; action?: string }): void {
+  /**
+   * Turn a reservation into recorded spend. Returns false when there was
+   * nothing left to settle (already released, settled, or expired), so the
+   * windows did NOT count this payment.
+   */
+  settleReservation(id: string, metadata?: { model?: string; action?: string }): boolean {
     const held = this.pending.get(id);
-    if (!held) return; // already released, settled, or expired
+    if (!held) return false; // already released, settled, or expired
     this.pending.delete(id);
     this.record(held.amount, metadata);
+    return true;
   }
 
   /** Drop a reservation without recording spend (the payment was never signed). */
@@ -1221,8 +1227,9 @@ export type JobPollScope = {
   /** True while the dispatch in flight is a status poll of an async job. */
   jobPoll?: boolean;
   /**
-   * Terms of the last non-poll signature signed in this request: for a poll,
-   * the job's submit. Written by the hook, read back for the polls.
+   * Terms of the last non-poll signature signed in this request, set only when
+   * the windows counted it (undefined otherwise): for a poll, the job's
+   * submit. Written by the hook, read back for the polls.
    */
   countedTerms?: CountedTerms;
 };
@@ -1318,10 +1325,11 @@ export function registerSpendPolicyHook(
     }
 
     const reservationId = assertSpendPolicyAllows(control, selected);
-    // A poll never becomes the terms later polls are measured against.
-    const terms = scope && !scope.jobPoll ? quotedTerms(selected) : undefined;
-    if (reservationId !== undefined || terms !== undefined) {
-      pending.set(key, { reservationId, scope, terms });
+    // A poll never becomes the terms later polls are measured against; every
+    // other signature replaces them (see the after-hook).
+    const jobScope = scope && !scope.jobPoll ? scope : undefined;
+    if (reservationId !== undefined || jobScope !== undefined) {
+      pending.set(key, { reservationId, scope: jobScope, terms: quotedTerms(selected) });
     }
   });
 
@@ -1333,10 +1341,14 @@ export function registerSpendPolicyHook(
     const entry = pending.get(key);
     if (entry === undefined) return;
     pending.delete(key);
-    if (entry.reservationId !== undefined) {
+    const counted =
+      entry.reservationId !== undefined &&
       control.settleReservation(entry.reservationId, { action: "x402 payment" });
-    }
-    if (entry.scope && entry.terms) entry.scope.countedTerms = entry.terms;
+    // Only a signature the windows really counted can cover its job's polls.
+    // One that was not (no aggregate window when it signed, or its reservation
+    // expired before it did) clears the terms, so neither it nor an earlier
+    // submit lends polls an exemption nothing paid for.
+    if (entry.scope) entry.scope.countedTerms = counted ? entry.terms : undefined;
   });
 
   // Never signed: release, or the window drains on failures that cost nothing.
