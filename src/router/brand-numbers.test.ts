@@ -134,9 +134,9 @@ describe("README tier table", () => {
   // Matched on the model's short name rather than the full id: the table is
   // written for humans and drops the provider prefix.
   const readme = readFileSync("README.md", "utf8");
-  // End at the footnote line, not the first "†" — that character also appears
-  // inside the table, marking primaries withheld from /v1/models.
-  const table = readme.slice(readme.indexOf("| Tier "), readme.indexOf("\n† Withheld"));
+  // The table runs from its header row to the first blank line.
+  const tableStart = readme.indexOf("| Tier ");
+  const table = readme.slice(tableStart, readme.indexOf("\n\n", tableStart));
 
   const shortName = (id: string) => id.split("/")[1];
   const profiles = [

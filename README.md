@@ -17,93 +17,21 @@ Or neither — <!-- br:models.free -->8<!-- /br:models.free --> models are free,
 <img src="https://img.shields.io/badge/🤖_Agent--Native-black?style=for-the-badge" alt="Agent native">&nbsp;
 <img src="https://img.shields.io/badge/💳_Card_or_USDC-blue?style=for-the-badge" alt="Card or USDC">&nbsp;
 <img src="https://img.shields.io/badge/⚡_Local_Routing-yellow?style=for-the-badge" alt="Local routing">&nbsp;
-<img src="https://img.shields.io/badge/💰_x402_USDC-purple?style=for-the-badge" alt="x402 USDC">&nbsp;
 <img src="https://img.shields.io/badge/🔓_Open_Source-green?style=for-the-badge" alt="Open source">
 
 [![npm version](https://img.shields.io/npm/v/@blockrun/clawrouter.svg?style=flat-square&color=cb3837)](https://npmjs.com/package/@blockrun/clawrouter)
 [![npm downloads](https://img.shields.io/npm/dm/@blockrun/clawrouter.svg?style=flat-square&color=blue)](https://npmjs.com/package/@blockrun/clawrouter)
 [![GitHub stars](https://img.shields.io/github/stars/BlockRunAI/ClawRouter?style=flat-square&label=GitHub%20stars)](https://github.com/BlockRunAI/ClawRouter)
 [![CI](https://img.shields.io/github/actions/workflow/status/BlockRunAI/ClawRouter/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/BlockRunAI/ClawRouter/actions)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://typescriptlang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-
 [![USDC Hackathon Winner](https://img.shields.io/badge/🏆_USDC_Hackathon-Agentic_Commerce_Winner-gold?style=flat-square)](https://x.com/USDC/status/2021625822294216977)
-[![x402 Protocol](https://img.shields.io/badge/x402-Micropayments-purple?style=flat-square)](https://x402.org)
-[![Base Network](https://img.shields.io/badge/Base-USDC-0052FF?style=flat-square&logo=coinbase&logoColor=white)](https://base.org)
-[![Solana](https://img.shields.io/badge/Solana-USDC-9945FF?style=flat-square&logo=solana&logoColor=white)](https://solana.com)
-[![OpenClaw Plugin](https://img.shields.io/badge/OpenClaw-Plugin-orange?style=flat-square)](https://openclaw.ai)
 [![Telegram](https://img.shields.io/badge/Telegram-Community-26A5E4?style=flat-square&logo=telegram)](https://t.me/blockrunAI)
+
+**[Quick Start](#quick-start)** · **[How it works](#how-it-works)** · **[Models](#models--pricing)** · **[Pay by card](#paying-with-a-credit-card-api-key)** · **[Docs](https://blockrun.ai/docs)** · **[Contributors](#contributors)**
 
 </div>
 
-> **ClawRouter** is an open-source smart LLM router that reduces AI API costs by up to <!-- br:savings.autoVsBaselinePct -->84<!-- /br:savings.autoVsBaselinePct -->%. It analyzes each request across <!-- br:clawrouter.dimensions -->15<!-- /br:clawrouter.dimensions --> dimensions and routes to the cheapest capable model in under 1ms, entirely locally. It is the only LLM router that an autonomous agent can pay for by itself — a wallet signature is the account, and USDC micropayments over the x402 protocol are the billing — and it takes an ordinary credit card too: sign up at [user.blockrun.ai](https://user.blockrun.ai), top up, and run the same router on an API key. <!-- br:models.chatVisible -->91<!-- /br:models.chatVisible --> models from OpenAI, Anthropic, Google, xAI, DeepSeek, and more. MIT licensed.
-
----
-
-## What BlockRun is
-
-> **BlockRun lets agents pay for the outcome — every LLM, tool and data source, best value per dollar.**
-
-Not a seat, not a subscription, not a monthly minimum you keep paying while the agent idles. An agent asks for one thing — an answer, an image, a transcript, a price, a call placed — and pays for that one thing at the moment it happens. Nothing to sign up for, nothing to cancel.
-
-|                           |                                                                                                                                                                                                                                                                                                                                                               |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Every LLM**             | <!-- br:models.chatVisible -->91<!-- /br:models.chatVisible --> chat models across 9 providers, behind one endpoint and one balance                                                                                                                                                                                                                           |
-| **Every tool**            | <!-- br:models.image -->16<!-- /br:models.image --> image models, <!-- br:models.video -->7<!-- /br:models.video --> video models, music, <!-- br:models.speech -->5<!-- /br:models.speech --> voices, img2img editing, and outbound phone calls that come back as transcripts                                                                                |
-| **Every data source**     | web, news and neural search; prediction markets; live crypto and equity quotes; on-chain SQL over 100M+ labeled wallets; DEX routing; RPC across <!-- br:chains.rpc -->40<!-- /br:chains.rpc --> chains                                                                                                                                                       |
-| **Best value per dollar** | <!-- br:clawrouter.dimensions -->15<!-- /br:clawrouter.dimensions -->-dimension local routing sends each request to the cheapest model that can actually do it — <!-- br:savings.autoVsBaselinePct -->84<!-- /br:savings.autoVsBaselinePct -->% below pinning Claude Opus 5 on the same traffic, computed from a published workload mix rather than estimated |
-
-**ClawRouter is how an agent reaches it.** BlockRun is the gateway and the billing; ClawRouter is the MIT-licensed router that runs on your machine, decides which model each request deserves, and settles the bill — a wallet signature in USDC, or a credit-card-funded API key. The rest of this README is about ClawRouter.
-
----
-
-## Why ClawRouter exists
-
-Every other LLM router was built for **human developers** — create an account, get an API key, pick a model from a dashboard, pay with a credit card.
-
-**Agents can't do any of that.**
-
-ClawRouter is built for the agent-first world:
-
-- **Starts at $0** — <!-- br:models.free -->8<!-- /br:models.free --> open-weight models are free forever (incl. a 1M-context reasoner and two sub-second coders). Image turns route to paid models — see the free-tier note below.
-- **No accounts needed** — a wallet is generated locally, no signup
-- **No API keys needed** — your wallet signature IS authentication
-- **No model selection** — <!-- br:clawrouter.dimensions -->15<!-- /br:clawrouter.dimensions -->-dimension scoring + constraint-first ranking ([router-core](https://github.com/BlockRunAI/router-core)) picks the right model automatically
-- **No credit card needed** — agents pay per-request with USDC via [x402](https://x402.org)
-- **No trust required** — runs locally, <1ms routing, zero external dependencies
-
-This is the stack that lets agents operate autonomously: **x402 + USDC + local routing**.
-
-### …and if you are a human, not an agent
-
-Every "no X needed" above is a capability, not a restriction. **ClawRouter takes a credit card too.** Sign up at **[user.blockrun.ai](https://user.blockrun.ai)**, top up, mint an API key, and run `clawrouter login brk_live_…`. Same router, same <!-- br:models.chatVisible -->91<!-- /br:models.chatVisible --> models, same local routing — calls go to `api.blockrun.ai` on a bearer token and bill your account credit. No crypto, no gas, no seed phrase.
-
-| You are             | Pay with                                | Setup                                                                                       |
-| ------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Just trying it      | Nothing                                 | Install and pin a free model                                                                |
-| A person            | **Credit card** → account credit        | **Sign up at [user.blockrun.ai](https://user.blockrun.ai)** → `clawrouter login brk_live_…` |
-| An autonomous agent | **USDC** on Solana or Base, per request | Nothing — a wallet is generated on first run (Solana by default)                            |
-
-Full walkthrough: [Paying with a credit card](#paying-with-a-credit-card-api-key).
-
----
-
-## How it compares
-
-|                  | OpenRouter        | LiteLLM          | Martian           | Portkey           | **ClawRouter**                                                         |
-| ---------------- | ----------------- | ---------------- | ----------------- | ----------------- | ---------------------------------------------------------------------- |
-| **Models**       | 200+              | 100+             | Smart routing     | Gateway           | **<!-- br:models.chatVisible -->91<!-- /br:models.chatVisible -->**    |
-| **Free tier**    | Rate-limited      | BYO keys         | No                | No                | **<!-- br:models.free -->8<!-- /br:models.free --> models, no signup** |
-| **Routing**      | Manual selection  | Manual selection | Smart (closed)    | Observability     | **Smart (open source)**                                                |
-| **Auth**         | Account + API key | Your API keys    | Account + API key | Account + API key | **Wallet signature _or_ API key**                                      |
-| **Payment**      | Credit card       | BYO keys         | Credit card       | $49-499/mo        | **USDC per-request _or_ card credit**                                  |
-| **Runs locally** | No                | Yes              | No                | No                | **Yes**                                                                |
-| **Open source**  | No                | Yes              | No                | Partial           | **Yes**                                                                |
-| **Agent-ready**  | No                | No               | No                | No                | **Yes**                                                                |
-
-✓ Open source · ✓ Smart routing · ✓ Runs locally · ✓ Crypto native · ✓ Agent ready
-
-**We're the only one that checks all five boxes.**
+> **ClawRouter** is an open-source smart LLM router: on its `auto` profile it costs <!-- br:savings.autoVsBaselinePct -->84<!-- /br:savings.autoVsBaselinePct -->% less than pinning Claude Opus 5 for every request. It analyzes each request across <!-- br:clawrouter.dimensions -->15<!-- /br:clawrouter.dimensions --> dimensions and routes to the cheapest capable model in under 1ms, entirely locally. It is the only LLM router that an autonomous agent can pay for by itself — a wallet signature is the account, and USDC micropayments over the x402 protocol are the billing — and it takes an ordinary credit card too: sign up at [user.blockrun.ai](https://user.blockrun.ai), top up, and run the same router on an API key. <!-- br:models.chatVisible -->91<!-- /br:models.chatVisible --> models from OpenAI, Anthropic, Google, xAI, DeepSeek, and more. MIT licensed.
 
 ---
 
@@ -129,15 +57,6 @@ is all it takes to switch and `clawrouter logout` is all it takes to switch back
 > Google, add credit with a card under **Credits**, mint a key under **API Keys**. That
 > one key covers all <!-- br:models.chatVisible -->91<!-- /br:models.chatVisible --> chat models
 > plus images, video, speech and the live-data APIs. No wallet, no crypto, no seed phrase.
-
-### Desktop control plane (macOS)
-
-The Electron app in [`apps/desktop`](apps/desktop) provides one-click connections
-for OpenClaw, Codex, Hermes, DeepSeek Harness, and Pi, plus model pricing/context,
-wallet balances, Solana/Base switching, and Coinbase Onramp. It snapshots each
-agent's existing config before changing it and restores the original bytes when
-you disconnect. Wallets are shared through `~/.blockrun`; older ClawRouter
-wallets are copied there automatically without overwriting existing Core files.
 
 ### Option A — OpenClaw Agent
 
@@ -176,7 +95,7 @@ openclaw gateway restart
 global `clawrouter` CLI — so they can't drift apart (a bare `npm install -g` only updates the CLI).
 It backs up the wallet and OpenClaw integration state first and rolls back the plugin if anything fails.
 
-> ⚠️ **Skipping `clawrouter setup` will leave you broken.** Bare `npm install -g` only puts the package on disk; it does NOT register the plugin with OpenClaw, sync the models allowlist, or write the auth profile. Symptom: `/models` in your bot shows only OpenClaw's defaults instead of the 55 BlockRun models. Run `clawrouter setup` to repair, or use path A1 to begin with.
+> ⚠️ **Skipping `clawrouter setup` will leave you broken.** Bare `npm install -g` only puts the package on disk; it does NOT register the plugin with OpenClaw, sync the models allowlist, or write the auth profile. Symptom: `/models` in your bot shows only OpenClaw's defaults instead of the BlockRun catalog. Run `clawrouter setup` to repair, or use path A1 to begin with.
 
 ### Option B — Standalone (continue.dev, Cursor, VS Code, any OpenAI-compatible client)
 
@@ -257,6 +176,82 @@ response = client.chat.completions.create(model="blockrun/auto", messages=[...])
 
 </details>
 
+### Option C — Desktop control plane (macOS)
+
+The Electron app in [`apps/desktop`](apps/desktop) provides one-click connections
+for OpenClaw, Codex, Hermes, DeepSeek Harness, and Pi, plus model pricing/context,
+wallet balances, Solana/Base/Arc switching, and Coinbase Onramp. It snapshots each
+agent's existing config before changing it and restores the original bytes when
+you disconnect. Wallets are shared through `~/.blockrun`; older ClawRouter
+wallets are copied there automatically without overwriting existing Core files.
+
+---
+
+## What BlockRun is
+
+> **BlockRun lets agents pay for the outcome — every LLM, tool and data source, best value per dollar.**
+
+Not a seat, not a subscription, not a monthly minimum you keep paying while the agent idles. An agent asks for one thing — an answer, an image, a transcript, a price, a call placed — and pays for that one thing at the moment it happens. Nothing to sign up for, nothing to cancel.
+
+|                           |                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Every LLM**             | <!-- br:models.chatVisible -->91<!-- /br:models.chatVisible --> chat models across 9 providers, behind one endpoint and one balance                                                                                                                                                                                                                           |
+| **Every tool**            | <!-- br:models.image -->16<!-- /br:models.image --> image models, <!-- br:models.video -->7<!-- /br:models.video --> video models, music, <!-- br:models.speech -->5<!-- /br:models.speech --> voices, img2img editing, and outbound phone calls that come back as transcripts                                                                                |
+| **Every data source**     | web, news and neural search; prediction markets; live crypto and equity quotes; on-chain SQL over 100M+ labeled wallets; DEX routing; RPC across <!-- br:chains.rpc -->40<!-- /br:chains.rpc --> chains                                                                                                                                                       |
+| **Best value per dollar** | <!-- br:clawrouter.dimensions -->15<!-- /br:clawrouter.dimensions -->-dimension local routing sends each request to the cheapest model that can actually do it — <!-- br:savings.autoVsBaselinePct -->84<!-- /br:savings.autoVsBaselinePct -->% below pinning Claude Opus 5 on the same traffic, computed from a published workload mix rather than estimated |
+
+**ClawRouter is how an agent reaches it.** BlockRun is the gateway and the billing; ClawRouter is the MIT-licensed router that runs on your machine, decides which model each request deserves, and settles the bill — a wallet signature in USDC, or a credit-card-funded API key. The rest of this README is about ClawRouter.
+
+---
+
+## Why ClawRouter exists
+
+Every other LLM router was built for **human developers** — create an account, get an API key, pick a model from a dashboard, pay with a credit card.
+
+**Agents can't do any of that.**
+
+ClawRouter is built for the agent-first world:
+
+- **Starts at $0** — <!-- br:models.free -->8<!-- /br:models.free --> open-weight models are free forever (incl. a 1M-context reasoner and two sub-second coders). Image turns route to paid models — see the free-tier note below.
+- **No accounts needed** — a wallet is generated locally, no signup
+- **No API keys needed** — your wallet signature IS authentication
+- **No model selection** — <!-- br:clawrouter.dimensions -->15<!-- /br:clawrouter.dimensions -->-dimension scoring + constraint-first ranking ([router-core](https://github.com/BlockRunAI/router-core)) picks the right model automatically
+- **No credit card needed** — agents pay per-request with USDC via [x402](https://x402.org)
+- **No trust required** — runs locally, <1ms routing, zero external dependencies
+
+This is the stack that lets agents operate autonomously: **x402 + USDC + local routing**.
+
+### …and if you are a human, not an agent
+
+Every "no X needed" above is a capability, not a restriction. **ClawRouter takes a credit card too.** Sign up at **[user.blockrun.ai](https://user.blockrun.ai)**, top up, mint an API key, and run `clawrouter login brk_live_…`. Same router, same <!-- br:models.chatVisible -->91<!-- /br:models.chatVisible --> models, same local routing — calls go to `api.blockrun.ai` on a bearer token and bill your account credit. No crypto, no gas, no seed phrase.
+
+| You are             | Pay with                                | Setup                                                                                       |
+| ------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Just trying it      | Nothing                                 | Install and pin a free model                                                                |
+| A person            | **Credit card** → account credit        | **Sign up at [user.blockrun.ai](https://user.blockrun.ai)** → `clawrouter login brk_live_…` |
+| An autonomous agent | **USDC** on Solana or Base, per request | Nothing — a wallet is generated on first run (Solana by default)                            |
+
+Full walkthrough: [Paying with a credit card](#paying-with-a-credit-card-api-key).
+
+---
+
+## How it compares
+
+|                  | OpenRouter        | LiteLLM          | Martian           | Portkey           | **ClawRouter**                                                         |
+| ---------------- | ----------------- | ---------------- | ----------------- | ----------------- | ---------------------------------------------------------------------- |
+| **Models**       | 200+              | 100+             | Smart routing     | Gateway           | **<!-- br:models.chatVisible -->91<!-- /br:models.chatVisible -->**    |
+| **Free tier**    | Rate-limited      | BYO keys         | No                | No                | **<!-- br:models.free -->8<!-- /br:models.free --> models, no signup** |
+| **Routing**      | Manual selection  | Manual selection | Smart (closed)    | Observability     | **Smart (open source)**                                                |
+| **Auth**         | Account + API key | Your API keys    | Account + API key | Account + API key | **Wallet signature _or_ API key**                                      |
+| **Payment**      | Credit card       | BYO keys         | Credit card       | $49-499/mo        | **USDC per-request _or_ card credit**                                  |
+| **Runs locally** | No                | Yes              | No                | No                | **Yes**                                                                |
+| **Open source**  | No                | Yes              | No                | Partial           | **Yes**                                                                |
+| **Agent-ready**  | No                | No               | No                | No                | **Yes**                                                                |
+
+✓ Open source · ✓ Smart routing · ✓ Runs locally · ✓ Crypto native · ✓ Agent ready
+
+**We're the only one that checks all five boxes.**
+
 ---
 
 ## Routing Profiles
@@ -265,7 +260,7 @@ Choose your routing strategy with `/model <profile>`:
 
 | Profile          | Strategy           | Savings                                                                            | Best For             |
 | ---------------- | ------------------ | ---------------------------------------------------------------------------------- | -------------------- |
-| `/model free`    | Free NVIDIA models | **100%**                                                                           | $0 balance, learning |
+| `/model free`    | Free models        | **100%**                                                                           | $0 balance, learning |
 | `/model auto`    | Balanced (default) | **<!-- br:savings.autoVsBaselinePct -->84<!-- /br:savings.autoVsBaselinePct -->%** | General use          |
 | `/model eco`     | Cheapest possible  | **<!-- br:savings.ecoVsBaselinePct -->98<!-- /br:savings.ecoVsBaselinePct -->%**   | Maximum savings      |
 | `/model premium` | Best quality       | 0%                                                                                 | Mission-critical     |
@@ -299,7 +294,8 @@ Request → 15-dimension scorer → tier + task shape
 | COMPLEX   | glm-5.3-flash                     | gemini-3.1-pro        | claude-opus-5.5  | claude-sonnet-5 |
 | REASONING | deepseek-reasoner                 | deepseek-reasoner     | claude-sonnet-5  | claude-sonnet-5 |
 
-† Withheld from `/v1/models` — since Router Core V3.5 no chain names such a model: every primary and every fallback rung above is a model you can find on the public pricing page. [savings-mix.json](https://github.com/BlockRunAI/blockrun/blob/main/src/brand/savings-mix.json) prices the published savings claim on the same visible models.
+Every model in this table is on the public pricing page: since Router Core V3.5 no chain names a model withheld from `/v1/models`, and [savings-mix.json](https://github.com/BlockRunAI/blockrun/blob/main/src/brand/savings-mix.json) prices the published savings claim on the same visible models.
+
 ‡ Auto-selected in any profile when the turn actually needs its attached tools; prefers models that keep going instead of stopping to ask.
 
 These are the curated primaries; every tier carries a benchmark-ordered fallback chain — full chains and per-profile ranking weights in [docs/routing-profiles.md](docs/routing-profiles.md). On router-core's frozen three-arm agent benchmark (τ-bench, BrowseComp, Terminal-Bench) the V3.4 policy (the last one benchmarked; V3.5 is a catalog refresh on the same scorer and weights) completed **57%** of tasks vs **49%** for the previous rules router, at **6.4%** lower cost per successful task — and spent **8.9%** of the tokens a pinned flagship would have.
@@ -352,6 +348,24 @@ Live per-model prices: [blockrun.ai/pricing](https://blockrun.ai/pricing) (agent
 
 ¹ Base and Arc only — the Solana gateway retired it.
 
+## Image Editing (img2img)
+
+Edit existing images with `/img2img`:
+
+```
+/img2img --image ~/photo.png change the background to a starry sky
+/img2img --image ./cat.jpg --mask ./mask.png remove the background
+```
+
+| Option            | Required | Description                                                                                                                                          |
+| ----------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--image <path>`  | Yes      | Local image file path (supports `~/`)                                                                                                                |
+| `--mask <path>`   | No       | Mask image (white = area to edit)                                                                                                                    |
+| `--model <model>` | No       | `gpt-image-1` (default), `gpt-image-2`, `sunburst`, `nano-banana`, `banana-2`, `banana-2-lite`, `banana-2.1`, `banana-pro` — `--mask` is OpenAI-only |
+| `--size <WxH>`    | No       | Output size (default: `1024x1024`)                                                                                                                   |
+
+**API endpoint:** `POST http://localhost:8402/v1/images/image2image` — see [full docs](docs/image-generation.md#post-v1imagesimage2image).
+
 ## Video Generation
 
 Generate short AI videos directly from chat with `/videogen`:
@@ -394,23 +408,25 @@ curl -X POST http://localhost:8402/v1/videos/generations \
   -d '{"model":"bytedance/seedance-2.0","prompt":"the person walks through a forest","real_face_asset_id":"ta_abc123def","duration_seconds":5}'
 ```
 
-## Image Editing (img2img)
+## Music Generation
 
-Edit existing images with `/img2img`:
+OpenClaw's music tool lists BlockRun's music models, with `minimax/music-2.5+` as the default:
 
+| Model                 | Provider     | Length                                    |
+| --------------------- | ------------ | ----------------------------------------- |
+| `minimax/music-2.5+`  | MiniMax      | full song, with optional lyrics (default) |
+| `google/lyria-3.5`    | Google Lyria | follows `duration_seconds` roughly        |
+| `google/lyria-3-clip` | Google Lyria | always 30 seconds                         |
+
+Over HTTP, ClawRouter pays for the track and saves it to local disk, rewriting `url` to `http://localhost:8402/audio/<file>.mp3`:
+
+```bash
+curl -X POST http://localhost:8402/v1/audio/generations \
+  -H "Content-Type: application/json" \
+  -d '{"model":"google/lyria-3.5","prompt":"lo-fi beat for a rainy afternoon","duration_seconds":60}'
 ```
-/img2img --image ~/photo.png change the background to a starry sky
-/img2img --image ./cat.jpg --mask ./mask.png remove the background
-```
 
-| Option            | Required | Description                                                                                                                                          |
-| ----------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--image <path>`  | Yes      | Local image file path (supports `~/`)                                                                                                                |
-| `--mask <path>`   | No       | Mask image (white = area to edit)                                                                                                                    |
-| `--model <model>` | No       | `gpt-image-1` (default), `gpt-image-2`, `sunburst`, `nano-banana`, `banana-2`, `banana-2-lite`, `banana-2.1`, `banana-pro` — `--mask` is OpenAI-only |
-| `--size <WxH>`    | No       | Output size (default: `1024x1024`)                                                                                                                   |
-
-**API endpoint:** `POST http://localhost:8402/v1/images/image2image` — see [full docs](docs/image-generation.md#post-v1imagesimage2image).
+Generation takes up to about three minutes. Live prices: [blockrun.ai/pricing](https://blockrun.ai/pricing).
 
 ## Phone & Voice Calls
 
@@ -571,9 +587,6 @@ Live per-model prices: [blockrun.ai/pricing](https://blockrun.ai/pricing) (agent
 > **Free tier:** <!-- br:models.free -->8<!-- /br:models.free --> open-weight models cost nothing — `/model free` pins the free default (`nemotron-3.5-lightning`, with the other five as fallbacks), `/model eco` opens on it, or pick one directly (e.g., `/model lightning` for 1M-context reasoning, `/model laguna` for fast coding).
 >
 > **One free model reads images: `free/nemotron-3.5-bolt`.** It got 8 of 8 right on 64×64 solid-colour PNGs across Base and Solana on 2026-11-05, answered by Bolt itself. The rest of the free tier isn't flagged for vision: `nemotron-3-nano-omni` was right 1 of 4 times on Base in August, and only 2 of 8 probes of `nemotron-3-super-120b` reached that model. These failures can arrive as an HTTP 200 with a wrong answer and no error to branch on. Pin `/model vision-free` for free images; otherwise requests carrying an `image_url` route to a paid vision model.
-> **Best value:** `gemini-2.5-flash-lite` delivers strong results at ~$0.0003/request.
-
----
 
 ### Shared model catalog
 
@@ -610,6 +623,8 @@ This integrates metadata, not payment signing or upstream protocol support.
 New protocols still require gateway compatibility. Gateway payment quotes and
 account settlement remain authoritative; catalog prices are estimates.
 
+---
+
 ## Payment
 
 Two rails. This section covers the wallet one; the card/API-key one is
@@ -634,12 +649,6 @@ USDC stays in your wallet until spent — non-custodial. Price is visible in the
 /wallet solana       # Switch to Solana USDC payments
 /wallet base         # Switch to Base (EVM) USDC payments
 /wallet arc          # Switch to Arc (EVM) USDC payments — same address as Base
-/stats               # View usage and savings
-/stats clear         # Reset usage statistics
-/exclude             # Show excluded models
-/exclude add <model> # Block a model from routing (aliases work: "grok-4", "free")
-/exclude remove <model> # Unblock a model
-/exclude clear       # Remove all exclusions
 ```
 
 **Fund your wallet:**
@@ -817,6 +826,18 @@ Block specific models from being routed to. Useful if a model doesn't follow you
 
 Exclusions persist across restarts (`~/.openclaw/blockrun/exclude-models.json`). If all models in a tier are excluded, the safety net ignores the filter so routing never breaks.
 
+### Usage and spend limits
+
+```bash
+/stats                              # Usage and savings in chat (/stats clear resets them)
+clawrouter stats --days 14          # The same from the CLI, up to 30 days
+clawrouter report weekly            # Daily, weekly or monthly cost report (--json for scripts)
+clawrouter policy limit daily 5     # Cap wallet spend: perRequest, hourly, daily or session
+clawrouter policy                   # Show limits and payee/network/asset lists
+```
+
+Policy limits are enforced before a wallet payment is signed. On the API-key rail the amount windows apply too; the payee, network and asset lists are wallet-only.
+
 ---
 
 ## Troubleshooting
@@ -830,11 +851,11 @@ npx @blockrun/clawrouter doctor
 This collects diagnostics and sends them to Claude Sonnet for AI-powered analysis:
 
 ```
-🩺 BlockRun Doctor v0.12.24
+🩺 BlockRun Doctor v0.12.x
 
 System
   ✓ OS: darwin arm64
-  ✓ Node: v22.14.0
+  ✓ Node: v24.x
 
 Wallet
   ✓ Address: 0x1234...abcd
@@ -863,19 +884,35 @@ npx @blockrun/clawrouter doctor "why is my request failing?"
 npx @blockrun/clawrouter doctor opus "深度分析我的配置"
 ```
 
-**Cost:** Sonnet ~$0.003 (default) | Opus ~$0.01
+**Cost:** Sonnet 5.5 ~$0.002 (default) | Opus 5.5 ~$0.008
 
 ---
 
 ## Development
 
+ClawRouter runs on Node 22.19+, but develop on **Node 24** (see `.nvmrc`): the OpenClaw dev dependency refuses `npm ci` below 24.16.
+
 ```bash
 git clone https://github.com/BlockRunAI/ClawRouter.git
 cd ClawRouter
-npm install
-npm run build
-npm test
+npm ci
+npm run build        # tsup, then a smoke check of dist/
+npm run typecheck
+npm run lint
+npm test             # hermetic suite
+npm run test:integration   # live-gateway tests, not run in CI
 ```
+
+### Contributing
+
+Pull requests are welcome: bug fixes, new model shapes, docs. A few things that keep reviews short:
+
+- **Add a regression test** that fails without your fix. Money paths (payment signing, spend limits, cost caps) need one.
+- **Keep `npx prettier --check .`, `npm run typecheck` and `npm run lint` clean**; CI runs all three.
+- **Don't commit `dist/` changes**; releases rebuild it.
+- CI on a fork's PR starts once a maintainer approves it, and CodeRabbit reviews every PR.
+
+Every merged contribution is credited in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -1006,13 +1043,49 @@ wallet, no key, no signup. See [Paying with a credit card](#paying-with-a-credit
 
 ClawRouter itself is free and MIT licensed. You pay only for the LLM API calls routed through it — and several open-weight models (`nemotron-3.5-lightning`, `laguna-xs-2.1`, `nemotron-3.5-bolt`, `nemotron-3-nano-omni-30b-a3b-reasoning`, `nemotron-3-super-120b`, `nemotron-3-ultra-550b`, `muse-glimmer-30b`) are completely free, and Bolt also reads images. Use `/model free` for the free default, or pick any by name.
 
-## Thanks
+## Contributors
 
-Thanks to [@Tyagiquamar](https://github.com/Tyagiquamar) for a run of careful fixes:
-SSRF guard hardening for IPv6 link-local and IPv4-embedded addresses (#534, #547),
-a `/stats` window fallback for invalid day counts (#535), prerelease-aware semver
-comparison in the updater (#617), and full-content deduplication in the
-observation compression layer (#621).
+Thank you to everyone who has shipped code to ClawRouter:
+
+<table>
+<tr>
+<td align="center" width="14%"><a href="https://github.com/achiurizo"><img src="https://github.com/achiurizo.png?size=100" width="64" height="64" alt="achiurizo"><br><sub><b>achiurizo</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/Tyagiquamar"><img src="https://github.com/Tyagiquamar.png?size=100" width="64" height="64" alt="Tyagiquamar"><br><sub><b>Tyagiquamar</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/tenequm"><img src="https://github.com/tenequm.png?size=100" width="64" height="64" alt="tenequm"><br><sub><b>tenequm</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/0xCheetah1"><img src="https://github.com/0xCheetah1.png?size=100" width="64" height="64" alt="0xCheetah1"><br><sub><b>0xCheetah1</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/KillerQueen-Z"><img src="https://github.com/KillerQueen-Z.png?size=100" width="64" height="64" alt="KillerQueen-Z"><br><sub><b>KillerQueen-Z</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/erhnysr"><img src="https://github.com/erhnysr.png?size=100" width="64" height="64" alt="erhnysr"><br><sub><b>erhnysr</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/goranai"><img src="https://github.com/goranai.png?size=100" width="64" height="64" alt="goranai"><br><sub><b>goranai</b></sub></a></td>
+</tr>
+<tr>
+<td align="center" width="14%"><a href="https://github.com/twzrd-sol"><img src="https://github.com/twzrd-sol.png?size=100" width="64" height="64" alt="twzrd-sol"><br><sub><b>twzrd-sol</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/memosr"><img src="https://github.com/memosr.png?size=100" width="64" height="64" alt="memosr"><br><sub><b>memosr</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/justiniggy"><img src="https://github.com/justiniggy.png?size=100" width="64" height="64" alt="justiniggy"><br><sub><b>justiniggy</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/steipete"><img src="https://github.com/steipete.png?size=100" width="64" height="64" alt="steipete"><br><sub><b>steipete</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/Bortlesboat"><img src="https://github.com/Bortlesboat.png?size=100" width="64" height="64" alt="Bortlesboat"><br><sub><b>Bortlesboat</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/0xcfloki"><img src="https://github.com/0xcfloki.png?size=100" width="64" height="64" alt="0xcfloki"><br><sub><b>0xcfloki</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/bogdan-velicu"><img src="https://github.com/bogdan-velicu.png?size=100" width="64" height="64" alt="bogdan-velicu"><br><sub><b>bogdan-velicu</b></sub></a></td>
+</tr>
+<tr>
+<td align="center" width="14%"><a href="https://github.com/gigi-trifle"><img src="https://github.com/gigi-trifle.png?size=100" width="64" height="64" alt="gigi-trifle"><br><sub><b>gigi-trifle</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/kagura-chen"><img src="https://github.com/kagura-chen.png?size=100" width="64" height="64" alt="kagura-chen"><br><sub><b>kagura-chen</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/matiasedgeandnode"><img src="https://github.com/matiasedgeandnode.png?size=100" width="64" height="64" alt="matiasedgeandnode"><br><sub><b>matiasedgeandnode</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/notorious-d-e-v"><img src="https://github.com/notorious-d-e-v.png?size=100" width="64" height="64" alt="notorious-d-e-v"><br><sub><b>notorious-d-e-v</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/koriyoshi2041"><img src="https://github.com/koriyoshi2041.png?size=100" width="64" height="64" alt="koriyoshi2041"><br><sub><b>koriyoshi2041</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/samwilsonSW"><img src="https://github.com/samwilsonSW.png?size=100" width="64" height="64" alt="samwilsonSW"><br><sub><b>samwilsonSW</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/Sertug17"><img src="https://github.com/Sertug17.png?size=100" width="64" height="64" alt="Sertug17"><br><sub><b>Sertug17</b></sub></a></td>
+</tr>
+<tr>
+<td align="center" width="14%"><a href="https://github.com/Reblexis"><img src="https://github.com/Reblexis.png?size=100" width="64" height="64" alt="Reblexis"><br><sub><b>Reblexis</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/warengonzaga"><img src="https://github.com/warengonzaga.png?size=100" width="64" height="64" alt="warengonzaga"><br><sub><b>warengonzaga</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/A5Infinity"><img src="https://github.com/A5Infinity.png?size=100" width="64" height="64" alt="A5Infinity"><br><sub><b>A5Infinity</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/ygd58"><img src="https://github.com/ygd58.png?size=100" width="64" height="64" alt="ygd58"><br><sub><b>ygd58</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/manfromhellxbt"><img src="https://github.com/manfromhellxbt.png?size=100" width="64" height="64" alt="manfromhellxbt"><br><sub><b>manfromhellxbt</b></sub></a></td>
+<td align="center" width="14%"><a href="https://github.com/octo-patch"><img src="https://github.com/octo-patch.png?size=100" width="64" height="64" alt="octo-patch"><br><sub><b>octo-patch</b></sub></a></td>
+</tr>
+</table>
+
+Also **Popo** (`clawrouter report`) and **ramioca** (the Desktop visual refresh), whose commits aren't linked to a GitHub profile. What each person shipped is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
