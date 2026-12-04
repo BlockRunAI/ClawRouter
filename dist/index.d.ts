@@ -863,6 +863,15 @@ interface SpendLimits {
  * the estimated cost. EVM `payTo` values matching `0x` + 40 hex are compared
  * case-insensitively; anything else (including Solana base58) is exact-match.
  */
+/** Options for `SpendControl.check` / `checkAmount`. */
+type AmountCheckOptions = {
+    /**
+     * `false` skips the hourly / daily / session windows; the policy file, the
+     * counterparty lists and the per-request cap still apply. Only for a payment
+     * whose amount the windows have already counted (see `JobPollScope`).
+     */
+    windows?: boolean;
+};
 interface CounterpartyInfo {
     payTo?: string;
     network?: string;
@@ -1008,7 +1017,7 @@ declare class SpendControl {
      * file clears that refusal.
      */
     reloadLimits(): void;
-    check(estimatedCost: number, counterparty?: CounterpartyInfo): CheckResult;
+    check(estimatedCost: number, counterparty?: CounterpartyInfo, options?: AmountCheckOptions): CheckResult;
     /**
      * The amount windows alone, with no counterparty to inspect.
      *
@@ -1023,7 +1032,7 @@ declare class SpendControl {
      * They are vacuous there rather than missing, which is why `check()` layers
      * them on top of this instead of the other way round.
      */
-    checkAmount(estimatedCost: number): CheckResult;
+    checkAmount(estimatedCost: number, options?: AmountCheckOptions): CheckResult;
     record(amount: number, metadata?: {
         model?: string;
         action?: string;
@@ -1043,10 +1052,15 @@ declare class SpendControl {
      */
     reserve(amount: number): string;
     /** Convert a reservation into recorded spend (the payment was signed). */
+    /**
+     * Turn a reservation into recorded spend. Returns false when there was
+     * nothing left to settle (already released, settled, or expired), so the
+     * windows did NOT count this payment.
+     */
     settleReservation(id: string, metadata?: {
         model?: string;
         action?: string;
-    }): void;
+    }): boolean;
     /** Drop a reservation without recording spend (the payment was never signed). */
     releaseReservation(id: string): void;
     /** Total currently held but not yet settled. */
@@ -1108,14 +1122,58 @@ declare class SpendPolicyError extends Error {
     });
 }
 /**
+ * The terms one signature was counted against the amount windows at: the
+ * payee, network, asset and raw amount it authorized.
+ */
+type CountedTerms = {
+    payTo: string;
+    network: string;
+    asset: string;
+    amountMicros: bigint;
+};
+/**
+ * Per-request state that lets an async media job's status polls ride on the
+ * count its submit already made (#713). The proxy keeps one per request (its
+ * `paymentStore`) and hands it to `registerSpendPolicyHook`.
+ */
+type JobPollScope = {
+    /** True while the dispatch in flight is a status poll of an async job. */
+    jobPoll?: boolean;
+    /**
+     * Terms of the last non-poll signature signed in this request, set only when
+     * the windows counted it (undefined otherwise): for a poll, the job's
+     * submit. Written by the hook, read back for the polls.
+     */
+    countedTerms?: CountedTerms;
+};
+/**
  * Register the fail-closed spend-policy hook on an x402 client.
  *
  * Reservations are keyed on the `selectedRequirements` object, which
  * `@x402/core` passes by reference to the before / after / failure hooks of
  * the same `createPaymentPayload` call, so concurrent payments never settle
  * each other's reservation.
+ *
+ * `options.jobScope` returns the request's `JobPollScope`. It exists for the
+ * status polls of an async media job, which are NOT new charges: each pending
+ * poll gets its own 402 and its own signature, while the gateway settles once,
+ * on the completing poll. Counting every poll charged a slow job once per
+ * pending poll (a ~5 minute job polled every 3s, ~100 times), and later polls
+ * were refused before they could collect a job that was already paid for
+ * (#713). The API-key rail gets the same exemption from `withSpendPolicy`,
+ * which treats an unpublished dispatch (a status poll) as non-billable.
+ *
+ * The exemption is narrow. A poll skips only the hourly / daily / session
+ * windows, and only when its quote is covered by the terms its submit was
+ * counted at (same payee, network and asset, no larger amount). It still goes
+ * through the policy file, the counterparty lists and the per-request cap. A
+ * poll that is not covered, or that has no counted submit to ride on, is
+ * checked and counted like any other payment, so the windows are never
+ * exceeded by a poll.
  */
-declare function registerSpendPolicyHook(x402: x402Client, control: SpendControl): void;
+declare function registerSpendPolicyHook(x402: x402Client, control: SpendControl, options?: {
+    jobScope?: () => JobPollScope | undefined;
+}): void;
 declare function formatDuration(seconds: number): string;
 
 /**
@@ -2053,8 +2111,14 @@ declare function parseCallArgs(raw: string): {
  * Delegates to the local proxy (which handles x402 payment).
  */
 declare function buildImageGenerationProvider(): ImageGenerationProviderPlugin;
+/**
+ * Build the MusicGenerationProvider that registers BlockRun music models
+ * with OpenClaw's native music generation UI.
+ * Delegates to the local proxy (which handles x402 payment).
+ */
+declare function buildMusicGenerationProvider(): MusicGenerationProviderPlugin;
 
 declare const plugin: OpenClawPluginDefinition;
 
-export { BALANCE_THRESHOLDS, BLOCKRUN_MODELS, BLOCKRUN_PLUGIN_ID, BalanceMonitor, CAIP2_ARC, CAIP2_BASE, CAIP2_SOLANA_MAINNET, DEFAULT_RETRY_CONFIG, DEFAULT_SESSION_CONFIG, EmptyWalletError, FileSpendControlStorage, InMemorySpendControlStorage, InsufficientFundsError, MODEL_ALIASES, MalformedSpendPolicyError, OPENCLAW_MODELS, PARTNER_SERVICES, PAYABLE_NETWORKS, RequestDeduplicator, ResponseCache, RpcError, SessionStore, SolanaBalanceMonitor, SpendControl, SpendPolicyError, UnreadableSpendPolicyError, VISIBLE_OPENCLAW_MODELS, blockrunProvider, buildImageGenerationProvider, buildPartnerTools, buildProviderModels, clearStats, plugin as default, deriveAllKeys, deriveEvmKey, deriveSolanaKeyBytes, fetchWithRetry, formatDuration, formatStatsAscii, generateWalletMnemonic, getAgenticModels, getModelContextWindow, getPartnerService, getProxyPort, getSessionId, getStats, hashRequestContent, injectAuthProfile, injectModelsConfig, isAgenticModel, isBalanceError, isBlockrunWebSearchDisabled, isEmptyWalletError, isInsufficientFundsError, isRetryable, isRpcError, isValidMnemonic, loadPaymentChain, logUsage, parseCallArgs, registerSpendPolicyHook, removeRuntimeMcpConfig, resolveModelAlias, resolvePaymentChain, savePaymentChain, setRuntimeProviderConfig, setupSolana, startProxy, syncAgentModelCache };
+export { BALANCE_THRESHOLDS, BLOCKRUN_MODELS, BLOCKRUN_PLUGIN_ID, BalanceMonitor, CAIP2_ARC, CAIP2_BASE, CAIP2_SOLANA_MAINNET, DEFAULT_RETRY_CONFIG, DEFAULT_SESSION_CONFIG, EmptyWalletError, FileSpendControlStorage, InMemorySpendControlStorage, InsufficientFundsError, MODEL_ALIASES, MalformedSpendPolicyError, OPENCLAW_MODELS, PARTNER_SERVICES, PAYABLE_NETWORKS, RequestDeduplicator, ResponseCache, RpcError, SessionStore, SolanaBalanceMonitor, SpendControl, SpendPolicyError, UnreadableSpendPolicyError, VISIBLE_OPENCLAW_MODELS, blockrunProvider, buildImageGenerationProvider, buildMusicGenerationProvider, buildPartnerTools, buildProviderModels, clearStats, plugin as default, deriveAllKeys, deriveEvmKey, deriveSolanaKeyBytes, fetchWithRetry, formatDuration, formatStatsAscii, generateWalletMnemonic, getAgenticModels, getModelContextWindow, getPartnerService, getProxyPort, getSessionId, getStats, hashRequestContent, injectAuthProfile, injectModelsConfig, isAgenticModel, isBalanceError, isBlockrunWebSearchDisabled, isEmptyWalletError, isInsufficientFundsError, isRetryable, isRpcError, isValidMnemonic, loadPaymentChain, logUsage, parseCallArgs, registerSpendPolicyHook, removeRuntimeMcpConfig, resolveModelAlias, resolvePaymentChain, savePaymentChain, setRuntimeProviderConfig, setupSolana, startProxy, syncAgentModelCache };
 export type { AggregatedStats, BalanceInfo, CachedLLMResponse, CachedResponse, CheckResult, CounterpartyInfo, DailyStats, DerivedKeys, InsufficientFundsInfo, LowBalanceInfo, PartnerServiceDefinition, PartnerToolDefinition, PaymentChain, PolicyList, ProxyHandle, ProxyOptions, ResponseCacheConfig, RetryConfig, SessionConfig, SessionEntry, SolanaBalanceInfo, SpendControlOptions, SpendControlStorage, SpendLimits, SpendRecord, SpendWindow, SpendingStatus, SufficiencyResult, UsageEntry, WalletConfig, WalletResolution };
