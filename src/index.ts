@@ -1538,6 +1538,10 @@ export function buildMusicGenerationProvider(): MusicGenerationProviderPlugin {
       maxTracks: 1,
       maxDurationSeconds: 240,
       supportsLyrics: true,
+      // ElevenLabs Music takes no lyrics (the gateway 400s them before any
+      // payment). OpenClaw reads this per-model override and drops the lyrics
+      // as an ignored override instead of sending them.
+      supportsLyricsByModel: { "elevenlabs/music-v2.5": false },
       supportsInstrumental: true,
       supportsDuration: true,
       supportsFormat: true,

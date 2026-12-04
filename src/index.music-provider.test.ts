@@ -26,6 +26,16 @@ describe("music generation provider model list", () => {
     expect(models).toContain("elevenlabs/music-v2.5");
     expect(models).not.toContain("minimax/music-2.5");
   });
+
+  it("marks ElevenLabs as taking no lyrics, and every other model as taking them", () => {
+    const caps = provider.capabilities;
+    const lyricsFor = (m: string) =>
+      caps.supportsLyricsByModel?.[m] ?? caps.supportsLyrics === true;
+    expect(lyricsFor("elevenlabs/music-v2.5")).toBe(false);
+    for (const m of models.filter((id) => id !== "elevenlabs/music-v2.5")) {
+      expect(lyricsFor(m)).toBe(true);
+    }
+  });
 });
 
 describe("estimateMusicCost", () => {
