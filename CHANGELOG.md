@@ -4,6 +4,34 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.343 — December 4, 2026
+
+### Changed
+
+- **Image edits default to `openai/gpt-image-2` on every gateway.** GPT Image
+  1's provider shut it down on 2026-10-23. Solana retired it on 2026-11-24,
+  and Base, Arc and the API-key rail retire it next, answering 400
+  `model_retired` before payment. Until now `/v1/images/image2image`, the
+  `image_edit` tool and `/img2img` still sent it whenever the caller named no
+  model off Solana, so every unpinned edit there would have started failing.
+  gpt-image-2 is the cheapest edit model that also takes a `mask`, so
+  inpainting keeps working. The per-rail default from v0.12.339 is gone.
+- **`gpt-image` means `openai/gpt-image-2`** in `/cr-imagegen`, `/img2img`
+  and model-alias resolution.
+
+### Removed
+
+- **GPT Image 1.** `openai/gpt-image-1` leaves the OpenClaw image picker, the
+  image price table, the image tool descriptions (now 15 image models) and
+  the docs. The `gpt-image-1` shorthand is removed rather than redirected:
+  swapping in another model under the old name would bill for a model the
+  caller did not ask for. A request that still names it goes to the gateway
+  as typed and comes back with the gateway's `model_retired` answer, with
+  nothing charged. The `image_edit` tool's floor price is now $0.05
+  (nano-banana, nano-banana-2-lite).
+
+---
+
 ## v0.12.341 — December 3, 2026
 
 ### Added
