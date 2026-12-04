@@ -58,7 +58,6 @@ The returned URL is a publicly hosted image, ready to use in Telegram, Discord, 
 | `google/nano-banana-2-lite`     | `banana-2-lite`    | $0.05/image        | 1024×1024                                                                             | Google Nano Banana 2 Lite     |
 | `google/nano-banana-2.1`        | `banana-2.1`       | $0.07/image        | 1024×1024                                                                             | Google Nano Banana 2.1        |
 | `google/nano-banana-pro`        | `banana-pro`       | $0.10–$0.15/image  | 1024×1024, 2048×2048, 4096×4096                                                       | Google Gemini Pro             |
-| `openai/gpt-image-1`            | `gpt-image`        | $0.02–$0.04/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 1 (Base/Arc) |
 | `openai/gpt-image-2`            | `gpt-image-2`      | $0.06–$0.12/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2            |
 | `openai/gpt-image-2.5-flare`    | `flare`            | $0.28–$0.56/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2.5 Flare    |
 | `openai/gpt-image-2.5-sunburst` | `sunburst`         | $0.28–$0.56/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2.5 Sunburst |
@@ -72,7 +71,7 @@ The returned URL is a publicly hosted image, ready to use in Telegram, Discord, 
 
 Default model: `google/nano-banana`.
 
-> `openai/dall-e-3` was delisted upstream on 2026-05-25 and `black-forest/flux-1.1-pro` is no longer served; the legacy `dall-e-3` / `dalle` shorthands now route to `openai/gpt-image-2`. The gateway validates `size` per model **before** payment — sizes outside the lists above return an error and cost nothing. Slow models (notably `gpt-image-2`) can take longer than 30s; the proxy transparently polls the job for up to 5 minutes and still returns a single blocking response.
+> `openai/dall-e-3` was delisted upstream on 2026-05-25 and `black-forest/flux-1.1-pro` is no longer served; the legacy `dall-e-3` / `dalle` shorthands now route to `openai/gpt-image-2`. `openai/gpt-image-1` was retired by its provider on 2026-10-23 and BlockRun no longer serves it: the `gpt-image` shorthand now means `openai/gpt-image-2`, and a request that names `gpt-image-1` is refused by the gateway with `model_retired` before payment. The gateway validates `size` per model **before** payment — sizes outside the lists above return an error and cost nothing. Slow models (notably `gpt-image-2`) can take longer than 30s; the proxy transparently polls the job for up to 5 minutes and still returns a single blocking response.
 
 ---
 
@@ -109,13 +108,13 @@ Edit an existing image using AI. Route via ClawRouter proxy (`http://localhost:8
 
 **Request body:**
 
-| Field    | Type     | Required | Description                                                                                                                                                                                                                                                                                |
-| -------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `model`  | `string` | No       | Model ID (default: `openai/gpt-image-1` on Base/Arc, `openai/gpt-image-2` on Solana). Also `openai/gpt-image-2.5-sunburst`, `openai/gpt-image-2.6-sunburst`, `google/nano-banana`, `google/nano-banana-2`, `google/nano-banana-2-lite`, `google/nano-banana-2.1`, `google/nano-banana-pro` |
-| `prompt` | `string` | Yes      | Text description of the edit to apply                                                                                                                                                                                                                                                      |
-| `image`  | `string` | Yes      | Source image — see **Image input formats** below                                                                                                                                                                                                                                           |
-| `mask`   | `string` | No       | Mask image (white = area to edit) — same formats as `image`                                                                                                                                                                                                                                |
-| `size`   | `string` | No       | Output dimensions, e.g. `"1024x1024"` (default)                                                                                                                                                                                                                                            |
+| Field    | Type     | Required | Description                                                                                                                                                                                                                                    |
+| -------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`  | `string` | No       | Model ID (default: `openai/gpt-image-2`). Also `openai/gpt-image-2.5-sunburst`, `openai/gpt-image-2.6-sunburst`, `google/nano-banana`, `google/nano-banana-2`, `google/nano-banana-2-lite`, `google/nano-banana-2.1`, `google/nano-banana-pro` |
+| `prompt` | `string` | Yes      | Text description of the edit to apply                                                                                                                                                                                                          |
+| `image`  | `string` | Yes      | Source image — see **Image input formats** below                                                                                                                                                                                               |
+| `mask`   | `string` | No       | Mask image (white = area to edit) — same formats as `image`                                                                                                                                                                                    |
+| `size`   | `string` | No       | Output dimensions, e.g. `"1024x1024"` (default)                                                                                                                                                                                                |
 
 **Image input formats** — the `image` and `mask` fields accept any of:
 
@@ -293,7 +292,7 @@ curl -X POST http://localhost:8402/v1/images/image2image \
 curl -X POST http://localhost:8402/v1/images/image2image \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "openai/gpt-image-1",
+    "model": "openai/gpt-image-2",
     "prompt": "add a crown",
     "image": "data:image/png;base64,iVBOR...",
     "size": "1536x1024"
@@ -367,12 +366,12 @@ When using ClawRouter with OpenClaw, generate and edit images directly from any 
 /img2img --image /tmp/portrait.png --size 1536x1024 add a hat
 ```
 
-| Flag      | Default       | Description                                                                                                      |
-| --------- | ------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `--image` | _(required)_  | Local image file path (supports `~/`)                                                                            |
-| `--mask`  | _(none)_      | Mask image (white = area to edit)                                                                                |
-| `--model` | `gpt-image-1` | `gpt-image-1`, `gpt-image-2`, `sunburst`, `nano-banana`, `banana-2`, `banana-2-lite`, `banana-2.1`, `banana-pro` |
-| `--size`  | `1024x1024`   | Output size                                                                                                      |
+| Flag      | Default       | Description                                                                                                                 |
+| --------- | ------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `--image` | _(required)_  | Local image file path (supports `~/`)                                                                                       |
+| `--mask`  | _(none)_      | Mask image (white = area to edit)                                                                                           |
+| `--model` | `gpt-image-2` | `gpt-image-2`, `sunburst`, `gpt-image-2.6-sunburst`, `nano-banana`, `banana-2`, `banana-2-lite`, `banana-2.1`, `banana-pro` |
+| `--size`  | `1024x1024`   | Output size                                                                                                                 |
 
 ### Model shorthands
 
@@ -383,8 +382,7 @@ When using ClawRouter with OpenClaw, generate and edit images directly from any 
 | `banana-2-lite`, `nano-banana-2-lite`  | `google/nano-banana-2-lite`     |
 | `banana-2.1`, `nano-banana-2.1`        | `google/nano-banana-2.1`        |
 | `banana-pro`, `nano-banana-pro`        | `google/nano-banana-pro`        |
-| `gpt-image`, `gpt-image-1`             | `openai/gpt-image-1`            |
-| `gpt-image-2`                          | `openai/gpt-image-2`            |
+| `gpt-image`, `gpt-image-2`             | `openai/gpt-image-2`            |
 | `flare`, `gpt-image-2.5-flare`         | `openai/gpt-image-2.5-flare`    |
 | `sunburst`, `gpt-image-2.5-sunburst`   | `openai/gpt-image-2.5-sunburst` |
 | `gpt-image-2.6-flare`                  | `openai/gpt-image-2.6-flare`    |
@@ -402,6 +400,6 @@ When using ClawRouter with OpenClaw, generate and edit images directly from any 
 
 - **Local image caching** — All images (generated and edited) are cached locally at `~/.openclaw/blockrun/images/` and served via `http://localhost:8402/images/`. Both base64 data URIs and HTTP URLs from upstream are downloaded and replaced with localhost URLs.
 - **Payment** — Each image costs the listed price in USDC, deducted from your wallet via x402. Make sure your wallet is funded before generating or editing.
-- **Content policy** — OpenAI image models (GPT Image 1/2) apply OpenAI's content policy. Use `nano-banana` or `grok-imagine` for more flexibility with generation.
+- **Content policy** — OpenAI image models (GPT Image 2, 2.5, 2.6) apply OpenAI's content policy. Use `nano-banana` or `grok-imagine` for more flexibility with generation.
 - **Size limits** — The gateway validates `size` per model before payment; a size outside the model's list returns an error and costs nothing. Check the table above before setting `--size`.
-- **Image editing** — The `/v1/images/image2image` endpoint supports `openai/gpt-image-1` (the default on Base and Arc), `openai/gpt-image-2` (the default on Solana, which retired gpt-image-1), `openai/gpt-image-2.5-sunburst`, `openai/gpt-image-2.6-sunburst` and the five `google/nano-banana*` models. `mask` is OpenAI-only (Nano Banana edits by prompt); both Flares are generation-only.
+- **Image editing** — The `/v1/images/image2image` endpoint supports `openai/gpt-image-2` (the default), `openai/gpt-image-2.5-sunburst`, `openai/gpt-image-2.6-sunburst` and the five `google/nano-banana*` models. `mask` is OpenAI-only (Nano Banana edits by prompt); both Flares are generation-only.
