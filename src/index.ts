@@ -1514,14 +1514,19 @@ export function buildImageGenerationProvider(): ImageGenerationProviderPlugin {
  * with OpenClaw's native music generation UI.
  * Delegates to the local proxy (which handles x402 payment).
  */
-function buildMusicGenerationProvider(): MusicGenerationProviderPlugin {
+export function buildMusicGenerationProvider(): MusicGenerationProviderPlugin {
   return {
     id: "blockrun",
     label: "BlockRun",
     defaultModel: "minimax/music-2.5+",
-    // minimax/music-2.5 left blockrun's catalog; the gateway remaps pinned
-    // callers to music-2.5+, so the picker offers only the model that is served.
-    models: ["minimax/music-2.5+"],
+    // What the gateways serve (2026-12-03): MiniMax Music 2.5+ (default, ~3 min
+    // song), Google Lyria 3.5 (length follows duration roughly) and Lyria 3
+    // Clip (always 30s). minimax/music-2.5 left blockrun's catalog; the gateway
+    // remaps pinned callers to music-2.5+, so the picker does not offer it.
+    // Hand-written, like the image list, because the lifecycle tests fully
+    // mock ./proxy.js; src/index.music-provider.test.ts pins it to
+    // MUSIC_MODEL_IDS (proxy.ts MUSIC_PRICING).
+    models: ["minimax/music-2.5+", "google/lyria-3.5", "google/lyria-3-clip"],
     capabilities: {
       maxTracks: 1,
       maxDurationSeconds: 240,
