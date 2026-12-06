@@ -1,6 +1,6 @@
 ---
 name: clawrouter
-description: Hosted-gateway LLM router — save 84% on inference costs. A local proxy that forwards each request to the blockrun.ai gateway, which routes to the cheapest capable model across 93 models from OpenAI, Anthropic, Google, DeepSeek, xAI, Z.AI, and more. Free open-weight models included. Also exposes realtime market data (global stocks, crypto, FX, commodities), Twitter/X intelligence, prediction-market data across Polymarket, Kalshi, Limitless, Opinion, Predict.Fun, dFlow + UMA oracle resolution + wallet identity & clustering, phone-number intelligence (carrier + SIM-swap fraud detection) plus AI-powered outbound voice calls (Twilio + Bland.ai) as built-in agent tools. Not a local-inference tool — prompts are sent to the blockrun.ai gateway.
+description: Hosted-gateway LLM router — save 84% on inference costs. A local proxy that forwards each request to the blockrun.ai gateway, which routes to the cheapest capable model across 93 models from OpenAI, Anthropic, Google, DeepSeek, xAI, Z.AI, and more. Free open-weight models included. Also generates images, video and music, and exposes realtime market data (global stocks, crypto, FX, commodities), Twitter/X intelligence, prediction-market data across Polymarket, Kalshi, Limitless, Opinion, Predict.Fun, dFlow + UMA oracle resolution + wallet identity & clustering, phone-number intelligence (carrier + SIM-swap fraud detection) plus AI-powered outbound voice calls (Twilio + Bland.ai) as built-in agent tools. Not a local-inference tool — prompts are sent to the blockrun.ai gateway.
 triggers:
   - "clawrouter"
   - "claw router"
@@ -21,6 +21,8 @@ triggers:
   - "phone number verification"
   - "sim swap detection"
   - "outbound ai call"
+  - "blockrun music"
+  - "generate music"
 homepage: https://blockrun.ai/clawrouter.md
 repository: https://github.com/BlockRunAI/ClawRouter
 license: MIT
@@ -142,6 +144,8 @@ it against a baseline nobody wrote down. See
 
 <!-- br:models.chatVisible -->93<!-- /br:models.chatVisible --> models including: gpt-6.2-astra [GPT-6.2 flagship, 1M ctx], gpt-6-astra, gpt-6-sol, gpt-6.1-sol, gpt-6.1-terra [half 6.1 Sol's price], gpt-6.2-sol [newest Sol], gpt-6-luna [fast], gpt-5.6-terra [balanced, stable default], gpt-5.6-sol [flagship], gpt-5.6-luna [cost-efficient], gpt-5.6-sol/terra/luna-pro [pro reasoning tiers], gpt-5.5, gpt-5.5-pro [max compute], chat-latest [ChatGPT Instant], gpt-5.4, gpt-5.1, gpt-4o, claude-fable-5.1, claude-fable-5, claude-opus-5.5 [newest Opus], claude-opus-5 [1M ctx], claude-opus-4.8, claude-opus-4.7, claude-opus-4.5, claude-sonnet-5.5, claude-sonnet-5, claude-sonnet-4.6, claude-haiku-5.5 [cheapest Claude, 1M ctx], gemini-4-neon [newest Gemini 4], gemini-4-carbon, gemini-4-argon, gemini-4-hydrogen, gemini-3.1-pro, gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite, deepseek-v4-pro, deepseek-chat, grok-4.7, grok-4.6, grok-4.5, grok-4.3, grok-build-0.1, glm-5.3 [Z.AI flagship, 1M ctx], glm-5.3-flash [natively multimodal, 1M ctx], glm-5.2, minimax-m3, kimi-k3.1-pro [1M ctx flagship], kimi-k2.7, qwen3.8-max [Qwen 3.8 flagship, 1M ctx], qwen3.7-max, qwen3.7-plus, qwen3.7-flash, mimo [Xiaomi MiMo-V2.5 Pro, 1M ctx], mistral-large-4 [Mistral flagship, 512K ctx, vision], hy4-preview [Tencent, 770B MoE], laguna-s-2.1 [Poolside, coding], and <!-- br:models.free -->9<!-- /br:models.free --> free open-weight models (nemotron-3.5-lightning [1M ctx, thinking mode — the free default], nemotron-3-ultra-550b [550B/55B MoE, 1M ctx — the largest free model], nemotron-3.5-bolt [about a second to answer, reads images], nemotron-3-super-120b [reasoning], nemotron-3-nano-omni-30b-a3b-reasoning [256K ctx], laguna-xs-2.1 [Poolside, coding, ~161 tok/s], step-5-preview [StepFun, 1M ctx, reads images], minimax-m3.1-flash and inkling-2-small [pin only — capacity too thin to auto-pick]). Bolt and Step 5 are the two flagged for vision: `/model vision-free` pins Bolt, `/model step-5` pins Step 5. Otherwise image turns route to a paid vision model, because the other free models the catalogs advertise as vision-capable don't pass a solid-colour probe on both chains.
 
+**Music** isn't a `blockrun_*` tool. ClawRouter registers BlockRun as a provider for OpenClaw's own music tool (default `minimax/music-2.5+`), and serves `POST http://localhost:8402/v1/audio/generations` over HTTP. There are four models: MiniMax Music 2.5+ (full song with lyrics), Google Lyria 3.5 (length roughly follows `duration_seconds`), Lyria 3 Clip (always 30s), and ElevenLabs Music v2.5 (exactly `duration_seconds`, 5–240, billed per second, no lyrics, not on Arc). Tracks take up to about three minutes and are saved locally as `http://localhost:8402/audio/<file>.mp3`. Details: the `musicgen` skill.
+
 ## Model Prices — Look Them Up Live
 
 Model prices move (vendors reprice, promos end), so this skill carries no model price table. Read the live catalog before you budget a call:
@@ -187,7 +191,7 @@ Realtime prices and historical OHLC across every asset class. The agent should c
 | `blockrun_fx_price`        | EUR-USD, GBP-USD, JPY-USD, and more                                             | Free          |
 | `blockrun_commodity_price` | XAU-USD (gold), XAG-USD (silver), XPT-USD (platinum)                            | Free          |
 
-### Image & Video Generation
+### Image, Video & Music Generation
 
 | Tool                        | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Price                                                            |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
