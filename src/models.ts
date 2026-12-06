@@ -1781,6 +1781,9 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     contextWindow: 1048576,
     maxOutput: 65536,
     reasoning: true,
+    // Reads images: blockrun's catalog tags it `vision` since 2026-11-24 (a red
+    // PNG answered "Red", direct). router-core routes cheap vision to it.
+    vision: true,
     toolCalling: true,
   },
   {
@@ -1925,6 +1928,22 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     version: "k3.1-pro",
     inputPrice: 2.0,
     outputPrice: 10.0,
+    contextWindow: 1048576,
+    maxOutput: 65536,
+    reasoning: true,
+    vision: true,
+    agentic: true,
+    toolCalling: true,
+  },
+  {
+    // The same model on Moonshot's highspeed endpoint, about 6x faster output
+    // at twice the price (blockrun 6be53b05, 2026-12-06). Pin-only: no alias,
+    // not in the picker; the router never picks it (no chain names it).
+    id: "moonshot/kimi-k3.1-pro-fast",
+    name: "Kimi K3.1 Pro Fast",
+    version: "k3.1-pro-fast",
+    inputPrice: 4.0,
+    outputPrice: 20.0,
     contextWindow: 1048576,
     maxOutput: 65536,
     reasoning: true,

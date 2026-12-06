@@ -4,6 +4,32 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.346 — December 6, 2026
+
+### Added
+
+- **`moonshot/kimi-k3.1-pro-fast`.** Kimi K3.1 Pro on Moonshot's highspeed
+  endpoint: the same model with about 6x faster output, at $4/$20 against
+  K3.1 Pro's $2/$10. Live on Base, Solana and Arc. Pin it by id; it has no
+  alias and the router never picks it. router-core now knows its
+  capabilities, so ClawRouter must be able to price it.
+
+### Changed
+
+- **Claude Haiku 5.5 replaces Haiku 4.5 in the routing chains.** router-core
+  `c3be611` moves the three fallback rungs that named Haiku 4.5 (premium
+  SIMPLE, agentic SIMPLE, agentic MEDIUM) to Haiku 5.5: the same family,
+  newer, with a 1M context, at $0.10/$0.50 against $1/$5. Its tool calls were
+  verified live on 2026-12-06 before the swap. `/model haiku-4.5` still pins
+  the old model.
+- **Cheap vision requests land on Gemini 3.5 Flash Lite.** It reads images
+  (blockrun's catalog tags it `vision` since 2026-11-24), so the router now
+  sends low-tier image requests to it ($0.30/$2.50) instead of Gemini 3 Flash
+  Preview ($0.50/$3). `src/models.ts` and the README model table now
+  mark it vision-capable as well.
+
+---
+
 ## v0.12.345 — December 6, 2026
 
 ### Added

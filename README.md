@@ -517,7 +517,7 @@ Live per-model prices: [blockrun.ai/pricing](https://blockrun.ai/pricing) (agent
 | zai/glm-5-turbo                             | 200K    | tools                                               |
 | minimax/minimax-m3                          | 1M      | reasoning, agentic, tools                           |
 | minimax/minimax-m2.7                        | 205K    | reasoning, agentic, tools                           |
-| google/gemini-3.5-flash-lite                | 1M      | reasoning, tools (thinking built-in)                |
+| google/gemini-3.5-flash-lite                | 1M      | reasoning, vision, tools (thinking built-in)        |
 | openai/gpt-4.1-mini                         | 128K    | tools                                               |
 | google/gemini-3-flash-preview               | 1M      | vision                                              |
 | moonshot/kimi-k2.5                          | 262K    | reasoning, vision, agentic, tools                   |
@@ -580,6 +580,7 @@ Live per-model prices: [blockrun.ai/pricing](https://blockrun.ai/pricing) (agent
 | openai/gpt-6-astra          | 1M      | reasoning, vision, agentic, tools (GPT-6 flagship)     |
 | anthropic/claude-fable-5.1  | 1M      | reasoning, vision, agentic, tools (always-on thinking) |
 | moonshot/kimi-k3.1-pro      | 1M      | reasoning, vision, agentic, tools                      |
+| moonshot/kimi-k3.1-pro-fast | 1M      | reasoning, vision, agentic, tools (about 6x faster)    |
 | openai/chat-latest          | 128K    | vision, tools                                          |
 | openai/gpt-5.2-pro          | 400K    | reasoning, tools                                       |
 | openai/gpt-5.4-pro          | 1M      | reasoning, tools                                       |
