@@ -334,7 +334,6 @@ Live per-model prices: [blockrun.ai/pricing](https://blockrun.ai/pricing) (agent
 | `banana-2-lite`              | Google Nano Banana 2 Lite     | 1024x1024 |
 | `banana-2.1`                 | Google Nano Banana 2.1        | 1024x1024 |
 | `banana-pro`                 | Google Gemini Pro             | 4096x4096 |
-| `gpt-image`                  | OpenAI GPT Image 1 ¹          | 1536x1024 |
 | `gpt-image-2`                | OpenAI GPT Image 2            | 1536x1024 |
 | `flare`                      | OpenAI GPT Image 2.5 Flare    | 1536x1024 |
 | `sunburst`                   | OpenAI GPT Image 2.5 Sunburst | 1536x1024 |
@@ -346,7 +345,7 @@ Live per-model prices: [blockrun.ai/pricing](https://blockrun.ai/pricing) (agent
 | `xai/grok-imagine-image-pro` | xAI Grok Imagine Pro          | 1024x1024 |
 | `zai/cogview-4`              | Zhipu CogView-4               | 1440x1440 |
 
-¹ Base and Arc only — the Solana gateway retired it.
+`gpt-image` is shorthand for `gpt-image-2`. GPT Image 1 is retired: a request that names it is refused before payment.
 
 ## Image Editing (img2img)
 
@@ -357,12 +356,12 @@ Edit existing images with `/img2img`:
 /img2img --image ./cat.jpg --mask ./mask.png remove the background
 ```
 
-| Option            | Required | Description                                                                                                                                                                                                        |
-| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--image <path>`  | Yes      | Local image file path (supports `~/`)                                                                                                                                                                              |
-| `--mask <path>`   | No       | Mask image (white = area to edit)                                                                                                                                                                                  |
-| `--model <model>` | No       | `gpt-image-1` (default on every gateway except Solana), `gpt-image-2` (default on `sol.blockrun.ai`), `sunburst`, `nano-banana`, `banana-2`, `banana-2-lite`, `banana-2.1`, `banana-pro` — `--mask` is OpenAI-only |
-| `--size <WxH>`    | No       | Output size (default: `1024x1024`)                                                                                                                                                                                 |
+| Option            | Required | Description                                                                                                                                                     |
+| ----------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--image <path>`  | Yes      | Local image file path (supports `~/`)                                                                                                                           |
+| `--mask <path>`   | No       | Mask image (white = area to edit)                                                                                                                               |
+| `--model <model>` | No       | `gpt-image-2` (default), `sunburst`, `gpt-image-2.6-sunburst`, `nano-banana`, `banana-2`, `banana-2-lite`, `banana-2.1`, `banana-pro` — `--mask` is OpenAI-only |
+| `--size <WxH>`    | No       | Output size (default: `1024x1024`)                                                                                                                              |
 
 **API endpoint:** `POST http://localhost:8402/v1/images/image2image` — see [full docs](docs/image-generation.md#post-v1imagesimage2image).
 

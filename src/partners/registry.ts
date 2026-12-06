@@ -636,11 +636,11 @@ export const PARTNER_SERVICES: PartnerServiceDefinition[] = [
     name: "Image Generation",
     partner: "BlockRun",
     category: "Image & Video",
-    shortDescription: "16 image models (Nano Banana, GPT Image, ...)",
+    shortDescription: "15 image models (Nano Banana, GPT Image, ...)",
     description:
       "Generate an image from a text prompt. Models available: google/nano-banana (default), " +
       "google/nano-banana-2, google/nano-banana-2-lite, google/nano-banana-2.1, " +
-      "google/nano-banana-pro (up to 4K), openai/gpt-image-1 (Base/Arc only), " +
+      "google/nano-banana-pro (up to 4K), " +
       "openai/gpt-image-2, openai/gpt-image-2.5-flare, openai/gpt-image-2.5-sunburst, " +
       "openai/gpt-image-2.6-flare, openai/gpt-image-2.6-sunburst, " +
       "bytedance/seedream-5-pro, xai/grok-imagine-image, xai/grok-imagine-image-2.0, " +
@@ -694,8 +694,8 @@ export const PARTNER_SERVICES: PartnerServiceDefinition[] = [
     category: "Image & Video",
     shortDescription: "Edit existing image (GPT Image, Nano Banana)",
     description:
-      "Edit or re-style an existing image. Models: openai/gpt-image-1 (default on Base/Arc), " +
-      "openai/gpt-image-2 (default on Solana), openai/gpt-image-2.5-sunburst, " +
+      "Edit or re-style an existing image. Models: openai/gpt-image-2 (default), " +
+      "openai/gpt-image-2.5-sunburst, " +
       "openai/gpt-image-2.6-sunburst, google/nano-banana, " +
       "google/nano-banana-2, google/nano-banana-2-lite, google/nano-banana-2.1, " +
       "google/nano-banana-pro. " +
@@ -726,14 +726,14 @@ export const PARTNER_SERVICES: PartnerServiceDefinition[] = [
         name: "model",
         type: "string",
         description:
-          "Full model ID (e.g. 'openai/gpt-image-2.5-sunburst', 'google/nano-banana'). Default: openai/gpt-image-1 on Base/Arc, openai/gpt-image-2 on Solana.",
+          "Full model ID (e.g. 'openai/gpt-image-2.5-sunburst', 'google/nano-banana'). Default: openai/gpt-image-2.",
         required: false,
       },
     ],
     pricing: {
-      perUnit: "$0.02–$0.56",
+      perUnit: "$0.05–$0.56",
       unit: "image",
-      minimum: "$0.02 (gpt-image-1, Base/Arc)",
+      minimum: "$0.05 (nano-banana, nano-banana-2-lite)",
       maximum: "$0.56 (gpt-image-2.5-sunburst at 1536x1024)",
     },
     example: {

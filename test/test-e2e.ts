@@ -738,7 +738,7 @@ async function runLocalSuite(startProxy: StartProxy): Promise<boolean> {
     allPassed =
       (await runTest("Image generation via mock upstream", async () => {
         const res = await postJson(proxy!, "/v1/images/generations", {
-          model: "openai/gpt-image-1",
+          model: "openai/gpt-image-2",
           prompt: "A simple red circle on a white background",
           size: "1024x1024",
           n: 1,
@@ -947,12 +947,12 @@ async function runLiveSuite(startProxy: StartProxy): Promise<boolean> {
 
     if (RUN_IMAGE_TEST) {
       allPassed =
-        (await runTest("Live image generation (openai/gpt-image-1)", async () => {
+        (await runTest("Live image generation (openai/gpt-image-2)", async () => {
           const res = await postJson(
             proxy!,
             "/v1/images/generations",
             {
-              model: "openai/gpt-image-1",
+              model: "openai/gpt-image-2",
               prompt: "A simple red circle on a white background",
               size: "1024x1024",
               n: 1,
@@ -974,7 +974,7 @@ async function runLiveSuite(startProxy: StartProxy): Promise<boolean> {
           return `(url=${imageUrl.split("/").pop()}, size=${(buf.byteLength / 1024).toFixed(0)}KB)`;
         })) && allPassed;
     } else {
-      skipTest("Live image generation (openai/gpt-image-1)", "set RUN_IMAGE_TEST=1");
+      skipTest("Live image generation (openai/gpt-image-2)", "set RUN_IMAGE_TEST=1");
     }
 
     if (RUN_MUSIC_TEST) {
