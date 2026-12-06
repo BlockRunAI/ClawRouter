@@ -184,7 +184,7 @@ Use short aliases instead of full model paths:
 /model free      # free/nemotron-3.5-lightning (FREE!)
 /model br-sonnet # anthropic/claude-sonnet-5.5; /model sonnet-4.6 pins the older Sonnet
 /model opus      # anthropic/claude-opus-5.5; /model opus-5 or opus-4.8 pins an older Opus
-/model haiku     # anthropic/claude-haiku-4.5
+/model haiku     # anthropic/claude-haiku-5.5; /model haiku-4.5 pins the older Haiku
 /model gpt       # openai/gpt-4o
 /model gpt5      # openai/gpt-5.6-terra; /model gpt-6-astra, gpt-6-sol, gpt-6-luna for GPT-6
 /model deepseek  # deepseek/deepseek-v4.1-flash
