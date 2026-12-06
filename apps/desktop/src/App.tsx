@@ -15,6 +15,7 @@ import {
   walletKindOf,
 } from "../electron/core/chains";
 import { api } from "./api";
+import { walletActivity } from "./connection-state";
 import { AGENT_ICON_DATA } from "./agent-icons";
 import BLOCKRUN_ICON from "./blockrun-icon.svg";
 import OPENCLAW_ICON from "./openclaw-x-avatar.jpg";
@@ -37,6 +38,9 @@ type IconName =
 type CatalogModel = ModelInfo & { aliases: string[] };
 
 const CLAWROUTER_REPO = "https://github.com/BlockRunAI/ClawRouter";
+// Opened through the external-open IPC: the main process denies window.open.
+const ACCOUNT_DASHBOARD = "https://user.blockrun.ai/dashboard";
+const ACCOUNT_CREDITS = "https://user.blockrun.ai/dashboard/credits";
 const AGENT_REPOS: Record<AgentId, string> = {
   openclaw: "https://github.com/openclaw/openclaw",
   codex: "https://github.com/openai/codex",
@@ -57,6 +61,7 @@ export function App() {
   const [fundingBusy, setFundingBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [refreshSpin, setRefreshSpin] = useState(false);
+  const [fundingError, setFundingError] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = window.localStorage.getItem("clawrouter-theme");
     if (saved === "light" || saved === "dark") return saved;
@@ -93,36 +98,63 @@ export function App() {
     window.localStorage.setItem("clawrouter-theme", theme);
   }, [theme]);
 
-  async function toggleAgent(agent: AgentStatus) {
-    setBusy(agent.id);
+  // A rejected IPC call (main process threw) used to skip the line that clears
+  // the busy flag, leaving the control disabled until the app restarted.
+  // Desktop 0.1.3 fixed this on its branch; ported here.
+  async function runOperation(
+    operation: () => Promise<{ ok: boolean; message: string }>,
+    done: () => void,
+  ) {
     setNotice(null);
-    const result = agent.configured
-      ? await api.uninstall(agent.id)
-      : await api.install(agent.id, {
-          setDefault: true,
-          model: agent.id === "dsh" || agent.id === "pi" ? "auto" : "blockrun/auto",
-        });
-    setNotice({ kind: result.ok ? "ok" : "error", text: result.message });
-    await refresh();
-    setBusy(null);
+    try {
+      const result = await operation();
+      setNotice({ kind: result.ok ? "ok" : "error", text: result.message });
+    } catch (error) {
+      reportError(error instanceof Error ? error.message : String(error));
+    } finally {
+      await refresh();
+      done();
+    }
+  }
+
+  async function toggleAgent(agent: AgentStatus) {
+    if (busy) return;
+    setBusy(agent.id);
+    await runOperation(
+      () =>
+        agent.configured
+          ? api.uninstall(agent.id)
+          : api.install(agent.id, {
+              setDefault: true,
+              model: agent.id === "dsh" || agent.id === "pi" ? "auto" : "blockrun/auto",
+            }),
+      () => setBusy(null),
+    );
   }
 
   async function switchChain(chain: PaymentChain) {
     if (chainBusy || dashboard?.proxy.configuredChain === chain) return;
     setChainBusy(chain);
-    setNotice(null);
-    const result = await api.switchPaymentChain(chain);
-    setNotice({ kind: result.ok ? "ok" : "error", text: result.message });
-    await refresh();
-    setChainBusy(null);
+    await runOperation(
+      () => api.switchPaymentChain(chain),
+      () => setChainBusy(null),
+    );
   }
 
   async function startOnramp() {
     setFundingBusy(true);
     setNotice(null);
-    const result = await api.createOnramp(fundingAmount);
+    setFundingError(null);
+    let result: Awaited<ReturnType<typeof api.createOnramp>>;
+    try {
+      result = await api.createOnramp(fundingAmount);
+    } catch (error) {
+      result = { ok: false, message: error instanceof Error ? error.message : String(error) };
+    }
     if (!result.ok || !result.url) {
+      // The dialog covers the page notice, so show the failure inside it too.
       setNotice({ kind: "error", text: result.message });
+      setFundingError(result.message);
       setFundingBusy(false);
       return;
     }
@@ -134,7 +166,9 @@ export function App() {
       });
       setFundingOpen(false);
     } catch (error) {
-      setNotice({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+      const message = error instanceof Error ? error.message : String(error);
+      setNotice({ kind: "error", text: message });
+      setFundingError(message);
     } finally {
       setFundingBusy(false);
     }
@@ -142,11 +176,10 @@ export function App() {
 
   async function createWallet(chain: PaymentChain) {
     setWalletBusy(chain);
-    setNotice(null);
-    const result = await api.createWallet(chain);
-    setNotice({ kind: result.ok ? "ok" : "error", text: result.message });
-    await refresh();
-    setWalletBusy(null);
+    await runOperation(
+      () => api.createWallet(chain),
+      () => setWalletBusy(null),
+    );
   }
 
   async function adoptLegacyWallet(chain: PaymentChain, address: string) {
@@ -155,11 +188,10 @@ export function App() {
     );
     if (!confirmed) return;
     setWalletBusy(chain);
-    setNotice(null);
-    const result = await api.adoptLegacyWallet(chain);
-    setNotice({ kind: result.ok ? "ok" : "error", text: result.message });
-    await refresh();
-    setWalletBusy(null);
+    await runOperation(
+      () => api.adoptLegacyWallet(chain),
+      () => setWalletBusy(null),
+    );
   }
 
   const configured = agents.filter((agent) => agent.configured).length;
@@ -299,8 +331,13 @@ export function App() {
           wallet={dashboard?.proxy.configuredWallet ?? dashboard?.proxy.wallet}
           solana={dashboard?.proxy.configuredSolana ?? dashboard?.proxy.solana}
           chain={dashboard?.proxy.configuredChain}
+          error={fundingError}
           onAmount={setFundingAmount}
-          onClose={() => !fundingBusy && setFundingOpen(false)}
+          onClose={() => {
+            if (fundingBusy) return;
+            setFundingOpen(false);
+            setFundingError(null);
+          }}
           onContinue={() => void startOnramp()}
         />
       )}
@@ -812,9 +849,11 @@ function WalletCenter({
               <footer>
                 {address ? (
                   selected === chain ? (
-                    <p className="wallet-active-note">
+                    <p
+                      className={`wallet-active-note${walletActivity(proxy, chain).active ? "" : " pending"}`}
+                    >
                       <i aria-hidden="true" />
-                      Active — all agents pay from this wallet
+                      {walletActivity(proxy, chain).text}
                     </p>
                   ) : (
                     <button
@@ -1150,14 +1189,14 @@ function WalletSummary({
         <strong>Account credit</strong>
         <button
           className="wallet-address"
-          onClick={() => void window.open?.("https://user.blockrun.ai/dashboard", "_blank")}
+          onClick={() => void api.openExternal(ACCOUNT_DASHBOARD).catch(() => undefined)}
         >
           {proxy.apiKey ?? "API key"}
           <Icon name="external" />
         </button>
         <button
           className="wallet-fund-button"
-          onClick={() => void window.open?.("https://user.blockrun.ai/dashboard/credits", "_blank")}
+          onClick={() => void api.openExternal(ACCOUNT_CREDITS).catch(() => undefined)}
         >
           <span>＋</span>
           Add credit
@@ -1234,6 +1273,7 @@ function FundingDialog({
   wallet,
   solana,
   chain,
+  error,
   onAmount,
   onClose,
   onContinue,
@@ -1244,6 +1284,8 @@ function FundingDialog({
   solana: string | undefined;
   /** The selected payment chain, so an Arc user is not told Base USDC funds Arc. */
   chain?: PaymentChain;
+  /** Why the last Coinbase session failed; the page notice sits behind this dialog. */
+  error?: string | null;
   onAmount(value: number): void;
   onClose(): void;
   onContinue(): void;
@@ -1436,6 +1478,11 @@ function FundingDialog({
                 </>
               )}
             </button>
+            {error && (
+              <p className="funding-error" role="alert">
+                {error}
+              </p>
+            )}
             {chain === "arc" && (
               <p className="funding-error" role="note">
                 Coinbase delivers USDC on Base. Your payment chain is Arc, so calls pay from USDC on

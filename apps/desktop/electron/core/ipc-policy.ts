@@ -5,7 +5,8 @@ import { isPaymentChain } from "./chains.js";
 import type { AgentId, InstallOptions, PaymentChain } from "./types.js";
 
 const AGENT_IDS = new Set<AgentId>(["openclaw", "codex", "hermes", "dsh", "pi"]);
-const EXTERNAL_HOSTS = new Set(["github.com", "pay.coinbase.com"]);
+// user.blockrun.ai: the API-key account panel links to the dashboard and credits.
+const EXTERNAL_HOSTS = new Set(["github.com", "pay.coinbase.com", "user.blockrun.ai"]);
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:+/-]{0,199}$/;
 
 export function parseAgentId(value: unknown): AgentId {
