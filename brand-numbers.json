@@ -2,27 +2,27 @@
   "$schema": "https://blockrun.ai/brand/numbers.schema.json",
   "version": 1,
   "models": {
-    "chatVisible": 91,
-    "totalVisible": 121,
-    "free": 8,
-    "freeWithheld": 30,
-    "image": 16,
+    "chatVisible": 93,
+    "totalVisible": 124,
+    "free": 9,
+    "freeWithheld": 31,
+    "image": 15,
     "video": 7,
-    "music": 1,
-    "speech": 5,
+    "music": 4,
+    "speech": 4,
     "soundfx": 1,
-    "withFallback": 32,
-    "withFallbackAllEntries": 73
+    "withFallback": 33,
+    "withFallbackAllEntries": 75
   },
   "clawrouter": {
     "dimensions": 15,
     "tiers": 4,
     "profiles": 4,
-    "aliases": 313
+    "aliases": 327
   },
   "mcp": {
     "tools": 21,
-    "contextTokens": 15276,
+    "contextTokens": 15427,
     "contextTokensTrading": 5871,
     "contextCutPct": 62
   },
@@ -30,10 +30,10 @@
     "rpc": 40
   },
   "onchainStocks": {
-    "solana": 23,
+    "solana": 24,
     "base": 38,
     "both": 18,
-    "total": 43
+    "total": 44
   },
   "agentPayments": {
     "rank": 1,

@@ -4,6 +4,45 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.344 — December 5, 2026
+
+### Added
+
+- **Claude Haiku 5.5** (`anthropic/claude-haiku-5.5`): $0.10/$0.50 per
+  million tokens, 1M context, 128K output, adaptive thinking, vision and
+  tools, on Base, Solana and Arc. Pins: `haiku-5.5`, `haiku-5-5`,
+  `claude-haiku-5-5`.
+- **Step 5 Preview, free** (`free/step-5-preview`, StepFun on NVIDIA): 1M
+  context, about a second, reads images. Probed on Base and Solana with
+  every answer coming from Step 5 itself: 8 of 8 on solid-colour PNGs and a
+  structured tool call. It is the second free model flagged for vision, and
+  joins the free fallback chain right after Bolt. Pin with `/model step-5`.
+- **Inkling 2 Small, free** (`free/inkling-2-small`), pin-only: it answered
+  as itself 0 times in 9 on 2026-12-05, so it stays out of the picker and the
+  fallback chain until it serves. `/model inkling`.
+
+### Changed
+
+- **Bare `haiku` now means Haiku 5.5**, not 4.5. 5.5 costs a tenth as much,
+  and even its long-context rate (over 100K prompt tokens) is half of 4.5's,
+  so nobody who typed `haiku` can be billed more. 4.5 keeps its own pins:
+  `haiku-4`, `haiku-4.5`, `haiku-4-5`, `anthropic/claude-haiku-4-5`.
+- **Model counts** follow blockrun's published numbers: <!-- br:models.chatVisible -->93<!-- /br:models.chatVisible --> chat models,
+  <!-- br:models.free -->9<!-- /br:models.free --> free. The weekly brand-sync had been refreshing them on
+  branches it cannot open PRs from, so main had stayed on 91 / 8 since
+  November.
+- **One map from `free/` names to gateway ids.** The proxy and the catalog
+  projection kept separate copies; a free model listed under its maker's id
+  could be projected as an `nvidia/` id the gateway does not list. Both now
+  read `FREE_UPSTREAM_OVERRIDES` in `models.ts`.
+
+### Removed
+
+- **Muse Glimmer 30B** leaves the picker: NVIDIA answers 410 Gone for it
+  (2026-12-04). `muse`, `muse-glimmer` and `muse-glimmer-30b` follow the
+  gateway's redirect to `nemotron-3-super-120b`; `llama-free` follows
+  blockrun's /free-llama page to `nemotron-3.5-bolt`. Full ids still route.
+
 ## v0.12.343 — December 5, 2026
 
 ### Changed
@@ -2076,7 +2115,7 @@ Both now forward verbatim through the existing paid-passthrough, verified live a
 
 ### Fixed — the API-key docs described a gateway that no longer exists
 
-The 404 hint and the README both said `api.blockrun.ai` "currently carries chat and text completions" and that "image, video, audio and the partner APIs are still wallet-only". Probing the live gateway on 2026-09-05 disproved it: chat, `/v1/messages`, `/v1/models`, image generation, speech, video, Surf, Exa, prediction markets and phone lookup/fraud **all work on an API key**, and so do all <!-- br:models.free -->8<!-- /br:models.free --> free models. The genuine wallet-only exceptions are the routes that bind a lease or a position to a payer address — buying/renewing/releasing phone numbers, and Polymarket trading — and those are now what the hint names.
+The 404 hint and the README both said `api.blockrun.ai` "currently carries chat and text completions" and that "image, video, audio and the partner APIs are still wallet-only". Probing the live gateway on 2026-09-05 disproved it: chat, `/v1/messages`, `/v1/models`, image generation, speech, video, Surf, Exa, prediction markets and phone lookup/fraud **all work on an API key**, and so do all <!-- br:models.free -->9<!-- /br:models.free --> free models. The genuine wallet-only exceptions are the routes that bind a lease or a position to a payer address — buying/renewing/releasing phone numbers, and Polymarket trading — and those are now what the hint names.
 
 ### Changed — Solana is the stated preference, without stranding Base wallets
 

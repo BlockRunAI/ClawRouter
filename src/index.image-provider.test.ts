@@ -123,13 +123,11 @@ describe("image catalog parity with blockrun", () => {
     const published = JSON.parse(readFileSync("brand-numbers.json", "utf8")) as {
       models: { image: number };
     };
-    // Ids this repo dropped before blockrun's published count did. GPT Image 1
-    // left every client before the gateways retired it (blockrun spec
-    // 2026-12-04-gpt-image-1-retire, D5: clients ship first), so until
-    // brand-numbers.json is refreshed after that deploy the published count
-    // (16) still includes it. When the refresh brings models.image to 15 this
-    // test fails on purpose: empty the list then.
-    const RETIRED_AHEAD_OF_PUBLISHED = ["openai/gpt-image-1"];
+    // Ids this repo dropped before blockrun's published count did — a client
+    // that ships a retirement first lists it here until brand-numbers.json is
+    // refreshed past it. GPT Image 1 sat here until the 2026-12-05 refresh
+    // brought models.image to 15. Keep this empty once the counts agree.
+    const RETIRED_AHEAD_OF_PUBLISHED: string[] = [];
     expect(
       IMAGE_MODEL_IDS,
       "if brand-numbers.json was just refreshed, empty RETIRED_AHEAD_OF_PUBLISHED",

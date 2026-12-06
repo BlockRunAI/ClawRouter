@@ -12,6 +12,7 @@
   "anthropic/claude-sonnet-5.5",
   "anthropic/claude-sonnet-5",
   "anthropic/claude-sonnet-4.6",
+  "anthropic/claude-haiku-5.5",
   "anthropic/claude-haiku-4.5",
   "openai/gpt-6.2-astra",
   "openai/gpt-6-astra",
@@ -77,5 +78,5 @@
   "free/nemotron-3-ultra-550b",
   "free/nemotron-3.5-bolt",
   "free/nemotron-3-super-120b",
-  "free/muse-glimmer-30b"
+  "free/step-5-preview"
 ]

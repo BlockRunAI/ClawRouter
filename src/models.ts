@@ -86,7 +86,21 @@ export const MODEL_ALIASES: Record<string, string> = {
   "opus-4-7": "anthropic/claude-opus-4.7",
   "opus-4.6": "anthropic/claude-opus-4.6",
   "opus-4-6": "anthropic/claude-opus-4.6",
-  haiku: "anthropic/claude-haiku-4.5",
+  // Bare `haiku` PROMOTED 4.5 → 5.5 (2026-12-05). The cost tradeoff runs the
+  // safe way: 5.5 is $0.10/$0.50 against 4.5's $1/$5, and even its long-context
+  // tier (>100K prompt: $0.50/$2.50) is half of 4.5's flat rate, so no caller
+  // who never typed a version can be billed more. The envelope only grows
+  // (1M ctx / 128K out vs 200K / 64K). Bare `haiku` was the only short name
+  // for 4.5, so 4.5 gets explicit short pins of its own; the anthropic/ pins
+  // (claude-haiku-4, claude-haiku-4-5) stay on 4.5 too.
+  haiku: "anthropic/claude-haiku-5.5",
+  "haiku-4": "anthropic/claude-haiku-4.5",
+  "haiku-4.5": "anthropic/claude-haiku-4.5",
+  "haiku-4-5": "anthropic/claude-haiku-4.5",
+  "haiku-5.5": "anthropic/claude-haiku-5.5",
+  "haiku-5-5": "anthropic/claude-haiku-5.5",
+  "anthropic/claude-haiku-5-5": "anthropic/claude-haiku-5.5",
+  "claude-haiku-5-5": "anthropic/claude-haiku-5.5",
   // Claude - provider/shortname patterns (common in agent frameworks)
   "anthropic/sonnet": "anthropic/claude-sonnet-5.5",
   // fable-5 relisted 2026-07-06 (see note above)
@@ -95,7 +109,7 @@ export const MODEL_ALIASES: Record<string, string> = {
   "anthropic/opus": "anthropic/claude-opus-5.5",
   "anthropic/claude-opus-5.0": "anthropic/claude-opus-5",
   "anthropic/claude-opus-5-0": "anthropic/claude-opus-5",
-  "anthropic/haiku": "anthropic/claude-haiku-4.5",
+  "anthropic/haiku": "anthropic/claude-haiku-5.5",
   "anthropic/claude": "anthropic/claude-sonnet-5.5",
   // Backward compatibility - the 4-series generation names (claude-sonnet-4,
   // claude-opus-4) point at the newest 4.x, mirroring the gateway's redirects;
@@ -452,9 +466,10 @@ export const MODEL_ALIASES: Record<string, string> = {
   // Mistral we cannot serve.
   "mistral-free": "free/nemotron-3.5-lightning",
   "glm-free": "free/nemotron-3.5-lightning", // seed-oss-36b (the prior target) EOL'd 2026-08-03
-  // No free Llama is left: NVIDIA deprovisioned Llama 3.2 11B Vision on 2026-11-02.
-  // blockrun's /free-llama page now leads with Muse, so the shorthand follows it.
-  "llama-free": "free/muse-glimmer-30b", // no free Llama left; Muse is Meta's open line after it
+  // No free Llama is left: NVIDIA deprovisioned Llama 3.2 11B Vision on 2026-11-02,
+  // and Muse Glimmer (Meta's open line after it) hit 410 on 2026-12-04.
+  // blockrun's /free-llama page now leads with Bolt, so the shorthand follows it.
+  "llama-free": "free/nemotron-3.5-bolt",
   // qwen3-coder-480b retired 2026-06-14 → seed-oss-36b, which then EOL'd 2026-08-03.
   // Follow the gateway's own retarget rather than chaining to a second dead model.
   "qwen-coder": "free/nemotron-3.5-lightning", // no live free Qwen; follows the free default
@@ -515,7 +530,7 @@ export const MODEL_ALIASES: Record<string, string> = {
   "nvidia/llama-3.2-11b-vision": "free/llama-3.2-11b-vision",
   // The two non-NVIDIA free models keep the `free/` picker convention; their
   // real upstream ids are accepted as pins and rewritten in toUpstreamModelId
-  // (see FREE_UPSTREAM_OVERRIDES in proxy.ts).
+  // (see FREE_UPSTREAM_OVERRIDES below).
   "cohere/north-mini-code": "free/north-mini-code",
   "poolside/laguna-xs-2.1": "free/laguna-xs-2.1",
   // Shorthands.
@@ -550,9 +565,23 @@ export const MODEL_ALIASES: Record<string, string> = {
   "nvidia/nemotron-3-super-120b": "free/nemotron-3-super-120b",
   "nemotron-3-super-120b": "free/nemotron-3-super-120b",
   "super-120b": "free/nemotron-3-super-120b",
-  muse: "free/muse-glimmer-30b",
-  "muse-glimmer": "free/muse-glimmer-30b",
-  "muse-glimmer-30b": "free/muse-glimmer-30b",
+  // Muse Glimmer retired 2026-12-04 (NVIDIA 410 Gone); the gateways redirect it
+  // to nemotron-3-super-120b, so the shorthands follow. The full ids
+  // (nvidia/muse-glimmer-30b, free/muse-glimmer-30b) stay pinnable.
+  muse: "free/nemotron-3-super-120b",
+  "muse-glimmer": "free/nemotron-3-super-120b",
+  "muse-glimmer-30b": "free/nemotron-3-super-120b",
+  // StepFun Step 5 Preview + Thinking Machines Inkling 2 Small (blockrun
+  // 2026-12-04, free on NVIDIA under their makers' ids — see
+  // FREE_UPSTREAM_OVERRIDES). `step-flash`/`step-3.7-flash` above stay on the
+  // retired 3.7 pin; only names that say 5 move here.
+  "stepfun/step-5-preview": "free/step-5-preview",
+  "step-5-preview": "free/step-5-preview",
+  "step-5": "free/step-5-preview",
+  step5: "free/step-5-preview",
+  "thinkingmachines/inkling-2-small": "free/inkling-2-small",
+  "inkling-2-small": "free/inkling-2-small",
+  inkling: "free/inkling-2-small",
   // `free` = the free-tier default. Must equal router-core's ecoTiers.SIMPLE
   // primary and the head of proxy.ts FREE_MODELS so `/model free`, the eco
   // profile and the budget-cap free fallback all agree on one live model.
@@ -634,6 +663,44 @@ export const MODEL_ALIASES: Record<string, string> = {
   "seedance-2.0-mini": "bytedance/seedance-2.0-mini",
   "seedance-mini": "bytedance/seedance-2.0-mini",
 };
+
+/**
+ * Free models whose upstream id is NOT `nvidia/<basename>`.
+ *
+ * The free tier stopped being NVIDIA-only on 2026-08-30 (blockrun #448): some
+ * of its models are hosted under their own maker's namespace upstream. The
+ * `free/` prefix stays ClawRouter's picker convention for all of them — a
+ * picker row reading `cohere/north-mini-code` gives a user no way to tell it is
+ * free — so the exceptions are named here instead of leaking into the id.
+ *
+ * ONE map for every reader: the proxy's request rewrite and the catalog
+ * projection (model-catalog.ts) both go through toUpstreamModelId. They used
+ * to keep separate copies, so a model added to one was projected as an
+ * `nvidia/` id the gateway does not list.
+ *
+ * A wrong value here is a 400 on every request to that model, so each one is
+ * covered by src/proxy.free-upstream-ids.test.ts.
+ */
+export const FREE_UPSTREAM_OVERRIDES: Readonly<Record<string, string>> = {
+  "free/north-mini-code": "cohere/north-mini-code",
+  "free/laguna-xs-2.1": "poolside/laguna-xs-2.1",
+  "free/step-5-preview": "stepfun/step-5-preview",
+  "free/inkling-2-small": "thinkingmachines/inkling-2-small",
+};
+
+/**
+ * Map free/xxx model IDs to their upstream BlockRun ID.
+ * The "free/" prefix is a ClawRouter convention for the /model picker; upstream
+ * they are `nvidia/xxx` by default, or whatever FREE_UPSTREAM_OVERRIDES says.
+ */
+export function toUpstreamModelId(modelId: string): string {
+  const override = FREE_UPSTREAM_OVERRIDES[modelId];
+  if (override) return override;
+  if (modelId.startsWith("free/")) {
+    return "nvidia/" + modelId.slice("free/".length);
+  }
+  return modelId;
+}
 
 /**
  * Resolve a model alias to its full model ID.
@@ -1327,6 +1394,25 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
 
   // Anthropic - all Claude models excel at agentic workflows
   // Use newest versions (4.6) with full provider prefix
+  {
+    // Claude Haiku 5.5 (blockrun 2026-12-04, Base, Solana and Arc). $0.10/$0.50,
+    // cached input $0.01. Above a 100K-token prompt Anthropic bills the whole
+    // request at $0.50/$2.50; like the rest of the long tiers here that is
+    // telemetry only, since the charge is the gateway's 402 quote. Adaptive
+    // thinking: a 60-token budget went entirely to thinking on the 2026-12-05
+    // live probe (native model id echoed `claude-haiku-5-5`).
+    id: "anthropic/claude-haiku-5.5",
+    name: "Claude Haiku 5.5",
+    version: "5.5",
+    inputPrice: 0.1,
+    outputPrice: 0.5,
+    contextWindow: 1000000,
+    maxOutput: 128000,
+    reasoning: true,
+    vision: true,
+    agentic: true,
+    toolCalling: true,
+  },
   {
     id: "anthropic/claude-haiku-4.5",
     name: "Claude Haiku 4.5",
@@ -2283,7 +2369,7 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
   // Free models (hosted by NVIDIA, billingMode: "free" on server)
   // IDs use "free/" prefix so users see them as free in the /model picker.
   // ClawRouter maps free/xxx → nvidia/xxx before sending to BlockRun upstream
-  // (see toUpstreamModelId in src/proxy.ts). BlockRun's NVIDIA_MODEL_MAP in
+  // (see toUpstreamModelId below). BlockRun's NVIDIA_MODEL_MAP in
   // src/lib/ai-providers.ts maps known IDs to upstream NIM names; for IDs not
   // in the map, BlockRun falls through to the bare name (modelMap[k] || k),
   // so new entries here only need to match BlockRun's catalog ID — NVIDIA NIM
@@ -2622,7 +2708,7 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     // Cohere North Mini Code, on OpenRouter's $0 pool — 607ms median, the
     // fastest thing in the tier. Emits reasoning_content (content is clean once
     // the budget is large enough to finish, verified live).
-    // NOTE: NOT an nvidia/* id upstream — see FREE_UPSTREAM_OVERRIDES in proxy.ts.
+    // NOTE: NOT an nvidia/* id upstream — see FREE_UPSTREAM_OVERRIDES.
     id: "free/north-mini-code",
     name: "[Free] Cohere North Mini Code",
     version: "north-mini-code",
@@ -2644,7 +2730,7 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     // the OpenRouter twin, which 429s on every attempt — so this rung and
     // north-mini-code sit on DIFFERENT capacity pools, which is why they are
     // adjacent in the cascade.
-    // NOTE: NOT an nvidia/* id upstream — see FREE_UPSTREAM_OVERRIDES in proxy.ts.
+    // NOTE: NOT an nvidia/* id upstream — see FREE_UPSTREAM_OVERRIDES.
     id: "free/laguna-xs-2.1",
     name: "[Free] Poolside Laguna XS 2.1",
     version: "xs-2.1",
@@ -2668,6 +2754,47 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     outputPrice: 0,
     contextWindow: 131072,
     maxOutput: 16384,
+    reasoning: true,
+    // RETIRED 2026-12-04: NVIDIA answers 410 Gone for meta/muse-glimmer-30b on
+    // every key (blockrun 4689cde8). The gateways redirect it to
+    // nemotron-3-super-120b. Off the picker; a pin still resolves upstream and
+    // is redirected.
+    deprecated: true,
+    fallbackModel: "free/nemotron-3-super-120b",
+  },
+  {
+    // StepFun Step 5 Preview (blockrun 2026-12-04), free on NVIDIA under its
+    // maker's id — see FREE_UPSTREAM_OVERRIDES. 2026-12-05 gateway probes, every
+    // response's `model` field naming Step 5 itself: "17*23" 391 in ~1s and a
+    // structured get_weather tool call on Base and Solana; 64x64 solid-colour
+    // PNGs 8 of 8 (red/blue/green/yellow on both chains) in 1.5-4s. That makes
+    // it the second free model flagged for vision, after Bolt. No
+    // `toolCalling` flag, like every cascade rung: filterByToolCalling keeps the
+    // free tier out of tool-bearing requests and the budget pre-check assumes it.
+    id: "free/step-5-preview",
+    name: "[Free] Step 5 Preview",
+    version: "5-preview",
+    inputPrice: 0,
+    outputPrice: 0,
+    contextWindow: 1048576,
+    maxOutput: 32768,
+    reasoning: true,
+    vision: true,
+  },
+  {
+    // Thinking Machines Inkling 2 Small (blockrun 2026-12-04), free on NVIDIA
+    // under its maker's id. Pin-only: on 2026-12-05 it answered as itself 0 of
+    // 9 times (two capacity 429s on Base, seven answered by nemotron-3-super or
+    // nano-omni via the gateway's rescue), and blockrun itself keeps it off its
+    // free ladder until it has a week of health data. Off the picker and the
+    // FREE_MODELS cascade until it serves.
+    id: "free/inkling-2-small",
+    name: "[Free] Inkling 2 Small",
+    version: "2-small",
+    inputPrice: 0,
+    outputPrice: 0,
+    contextWindow: 1048576,
+    maxOutput: 32768,
     reasoning: true,
   },
   {

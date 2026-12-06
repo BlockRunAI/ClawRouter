@@ -7,6 +7,7 @@ import {
   OPENCLAW_MODELS,
   VISIBLE_OPENCLAW_MODELS,
   toOpenClawModel,
+  toUpstreamModelId,
   type BlockRunModel,
 } from "./models.js";
 import type { ModelDefinitionConfig } from "./types.js";
@@ -34,12 +35,9 @@ export function fallbackCatalog(): ModelCatalogView {
     freeIds: new Set(BLOCKRUN_MODELS.filter((m) => m.id.startsWith("free/")).map((m) => m.id)),
   };
 }
-// ClawRouter's free/ names are product aliases, not gateway model IDs.
-function upstreamId(id: string): string {
-  if (id === "free/north-mini-code") return "cohere/north-mini-code";
-  if (id === "free/laguna-xs-2.1") return "poolside/laguna-xs-2.1";
-  return id.startsWith("free/") ? `nvidia/${id.slice(5)}` : id;
-}
+// ClawRouter's free/ names are product aliases, not gateway model IDs. Same
+// map the proxy rewrites requests with (FREE_UPSTREAM_OVERRIDES in models.ts).
+const upstreamId = toUpstreamModelId;
 
 export function projectClawCatalog(state: CatalogState): ModelCatalogView {
   const models = BLOCKRUN_MODELS.map((m) => ({ ...m }));

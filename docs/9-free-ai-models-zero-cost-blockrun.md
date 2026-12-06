@@ -1,7 +1,7 @@
 # 9 Free AI Models, Zero Cost: How BlockRun Gives Developers Top-Tier LLMs for Nothing
 
 > **The count in this title is a snapshot, and so is every model name below.**
-> It was 9 when this was written; the published free tier is <!-- br:models.free -->8<!-- /br:models.free --> today, and _none_ of the
+> It was 9 when this was written; the published free tier is <!-- br:models.free -->9<!-- /br:models.free --> today, and _none_ of the
 > nine originals is still in it. Free hosting is volatile — NVIDIA retired four
 > of the five visible free models in a single sweep on 2026-08-30 — so the tier
 > gets rebuilt rather than topped up. The URL keeps its original slug so existing
@@ -23,9 +23,9 @@ BlockRun's answer: just take them.
 
 ---
 
-## The Lineup: <!-- br:models.free -->8<!-- /br:models.free --> Models, $0.00
+## The Lineup: <!-- br:models.free -->9<!-- /br:models.free --> Models, $0.00
 
-Through [ClawRouter](https://github.com/BlockRunAI/ClawRouter) — BlockRun's local AI routing proxy — you get zero-cost access to the following (checked against the live catalog 2026-09-29):
+Through [ClawRouter](https://github.com/BlockRunAI/ClawRouter) — BlockRun's local AI routing proxy — you get zero-cost access to the following (checked against both live catalogs 2026-12-05):
 
 | Model                        | Context | Reasoning | Best For                                   |
 | ---------------------------- | ------- | --------- | ------------------------------------------ |
@@ -34,9 +34,10 @@ Through [ClawRouter](https://github.com/BlockRunAI/ClawRouter) — BlockRun's lo
 | **Nemotron 3 Nano Omni 30B** | 256K    | ✅        | Strong generalist (text only in practice)  |
 | **Nemotron 3 Super 120B**    | 131K    | ✅        | Reasoning                                  |
 | **Nemotron 3.5 Bolt**        | 131K    | —         | About a second to answer, reads images     |
-| **Muse Glimmer 30B**         | 131K    | ✅        | Meta's open model, text only               |
-| **Cohere North Mini Code**   | 256K    | ✅        | Coding, sub-second responses               |
+| **Step 5 Preview**           | 1M      | ✅        | About a second, reads images (StepFun)     |
 | **Poolside Laguna XS 2.1**   | 131K    | —         | Coding, ~161 tok/s                         |
+| **MiniMax M3.1 Flash**       | 1M      | ✅        | Pin only — capacity is thin                |
+| **Inkling 2 Small**          | 1M      | ✅        | Pin only — not yet serving reliably        |
 
 **Price: $0.00 per million tokens. Input free. Output free. No hidden fees. No daily caps. No trial period.**
 
@@ -124,23 +125,23 @@ Small and fast: about a second to answer, 131K context, no thinking pass. It's t
 
 **Best for:** Reasoning when your prompt fits in 131K.
 
-### Muse Glimmer 30B — The Free Meta Model
+### Step 5 Preview — The Second One That Reads Images
 
-Meta's open line after Llama, 29.6B dense with a 131K window. It's a reasoning model, so give it a real token budget: at 300 `max_tokens` it can spend everything on reasoning and return an empty answer. Text only. NVIDIA retired the last free Llama on 2026-11-02, so this is the closest free option.
+StepFun's model, hosted free by NVIDIA, with a 1M window, a thinking pass and about a second to answer. On 2026-12-05 it named red, blue, green and yellow 64×64 PNGs correctly on both Base and Solana, 8 of 8, and every response came from Step 5 itself rather than a rescue model.
 
-**Best for:** Anyone who wants a free Meta model.
+**Best for:** Free image turns with a long context, and as the other vision rung next to Bolt.
 
-### Cohere North Mini Code — The Fast Coder
+### Poolside Laguna XS 2.1 — The Fast Coder
 
-A compact coding model with a 256K window and **sub-second median responses** — the quickest thing in the tier by a wide margin. BlockRun sells no Cohere SKU, so listing it free cannibalizes nothing.
+Around 161 tokens/second on a 131K window. Until November it had a sibling on a different capacity pool, Cohere North Mini Code; OpenRouter, its only pool, retired it, and its pins now route here.
 
-**Best for:** Code completion, quick refactors, anything where latency dominates.
+**Best for:** Code generation where throughput matters.
 
-### Poolside Laguna XS 2.1 — The Other Fast Coder
+### MiniMax M3.1 Flash and Inkling 2 Small — Listed, Not Auto-Picked
 
-Around 161 tokens/second on a 131K window. It sits next to North Mini Code in the fallback chain on purpose: the two run on **different capacity pools**, so one provider's outage cannot take both coding rungs at once.
+Both are in the published free tier with 1M windows, but on 2026-12-05 MiniMax answered as itself 3 times in 6 and Inkling 0 times in 9; the rest were capacity 429s or answers from another free model. ClawRouter keeps them pinnable (`/model minimax-m3.1-flash`, `/model inkling`) and out of its fallback chain until they serve.
 
-**Best for:** Code generation, and as insurance for the rung above it.
+**Best for:** Trying them by name. Check the response's `model` field to see who actually answered.
 
 ---
 
@@ -187,8 +188,7 @@ If you're using Claude Code, one command switches you to any free model:
 /model vision-free       → Nemotron 3.5 Bolt (reads images)
 /model nemotron-omni     → Nemotron 3 Nano Omni (text only, see below)
 /model super-120b        → Nemotron 3 Super 120B
-/model muse              → Muse Glimmer 30B
-/model north-mini        → Cohere North Mini Code
+/model step-5            → Step 5 Preview (reads images, 1M ctx)
 /model laguna            → Poolside Laguna XS 2.1
 ```
 
@@ -206,13 +206,13 @@ The gateway will return structured tool calls from these models, but ClawRouter 
 
 ### 2. Reasoning Has a Ceiling
 
-Six of the eight are reasoning-capable and handle most tasks well. On the hardest problems — competition-level math, formal proofs, deep multi-step planning — they don't match Claude Opus 5 or Sonnet 5. That's why ClawRouter's REASONING tier doesn't use free models.
+Most of the tier is reasoning-capable and handles everyday tasks well. On the hardest problems — competition-level math, formal proofs, deep multi-step planning — they don't match Claude Opus 5 or Sonnet 5. That's why ClawRouter's REASONING tier doesn't use free models.
 
-### 3. Only One Free Model Reads Images Reliably
+### 3. Only Two Free Models Read Images Reliably
 
-`nemotron-3.5-bolt` got 8 of 8 right on 64×64 solid-colour PNGs across Base and Solana on 2026-11-05. The others don't hold up the same way: `nemotron-3-nano-omni` answered correctly 1 time in 4 on Base in August, and only 2 of 8 probes of `nemotron-3-super-120b` were answered by that model.
+`nemotron-3.5-bolt` got 8 of 8 right on 64×64 solid-colour PNGs across Base and Solana on 2026-11-05, and `step-5-preview` did the same on 2026-12-05. The others don't hold up the same way: `nemotron-3-nano-omni` answered correctly 1 time in 4 on Base in August, and only 2 of 8 probes of `nemotron-3-super-120b` were answered by that model.
 
-ClawRouter therefore flags only Bolt for vision. Pin it with `/model vision-free`; otherwise requests carrying an image route to a paid vision model. The general lesson is worth more than the specific finding: **a catalog's capability list is a claim, not a measurement** — and one passing sample is not a measurement either. The first probe here returned the right colour; it took four to see that was luck.
+ClawRouter therefore flags only Bolt and Step 5 for vision. Pin one with `/model vision-free` (Bolt) or `/model step-5`; otherwise requests carrying an image route to a paid vision model. The general lesson is worth more than the specific finding: **a catalog's capability list is a claim, not a measurement** — and one passing sample is not a measurement either. The first probe here returned the right colour; it took four to see that was luck.
 
 ### 4. Free Hosting Is Volatile
 
@@ -228,12 +228,11 @@ Don't use one model for everything. Route by task type:
 
 ```
 Quick chat, formatting    → Nemotron 3 Nano Omni 30B
-Code generation           → North Mini Code or Laguna XS 2.1
+Code generation           → Laguna XS 2.1
 Reasoning required        → Nemotron 3.5 Lightning (1M ctx)
 Hardest free reasoning    → Nemotron 3 Ultra 550B
 Long-context reasoning    → Nemotron 3.5 Lightning (1M)
-Free image turns          → Nemotron 3.5 Bolt
-A free Meta model         → Muse Glimmer 30B
+Free image turns          → Nemotron 3.5 Bolt or Step 5 Preview
 ```
 
 ### Strategy 2: Free for 80%, Paid for 20%
@@ -253,13 +252,13 @@ Look at the cost trajectory over the past three years:
 - **2023:** GPT-4 dominates alone at $30/$60 per M tokens
 - **2024:** Open-source models surge, prices halve repeatedly
 - **2025:** DeepSeek, Qwen push top-tier inference below $1/M
-- **2026:** BlockRun offers <!-- br:models.free -->8<!-- /br:models.free --> free models through a single API
+- **2026:** BlockRun offers <!-- br:models.free -->9<!-- /br:models.free --> free models through a single API
 
 **A free tier that gets rebuilt rather than retired isn't just a product feature — it's a signal.** Baseline AI capability is becoming infrastructure. Like internet bandwidth before it, the cost of "good enough" AI inference is converging toward zero.
 
 BlockRun and ClawRouter exist to be the **routing layer** in this transition: not locked to any single provider, not bound to any single model, always giving developers the lowest-cost path to the right capability.
 
-Today it's <!-- br:models.free -->8<!-- /br:models.free --> free models, and they are not the same seven as last month. Tomorrow it could be 50. Prices will only drop. Capabilities will only improve. The names will keep churning.
+Today it's <!-- br:models.free -->9<!-- /br:models.free --> free models, and they are not the same seven as last month. Tomorrow it could be 50. Prices will only drop. Capabilities will only improve. The names will keep churning.
 
 **The one constant: your code doesn't need to change.**
 
@@ -274,7 +273,7 @@ clawrouter start
 
 Point your `base_url` to `http://localhost:8402/v1`. That's the whole setup.
 
-<!-- br:models.free -->8<!-- /br:models.free --> free models. Up to 1M context. Unlimited calls. Zero cost.
+<!-- br:models.free -->9<!-- /br:models.free --> free models. Up to 1M context. Unlimited calls. Zero cost.
 
 Go build something.
 
