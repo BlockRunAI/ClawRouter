@@ -1522,7 +1522,8 @@ export function buildMusicGenerationProvider(): MusicGenerationProviderPlugin {
     // song), Google Lyria 3.5 (length follows duration roughly), Lyria 3
     // Clip (always 30s) and ElevenLabs Music v2.5 (exactly duration_seconds,
     // priced per second, no lyrics: the gateway 400s them before any payment;
-    // not on Arc, like Lyria). minimax/music-2.5 left blockrun's catalog; the gateway
+    // not on Arc, although Lyria is since 2026-12). minimax/music-2.5 left
+    // blockrun's catalog; the gateway
     // remaps pinned callers to music-2.5+, so the picker does not offer it.
     // Hand-written, like the image list, because the lifecycle tests fully
     // mock ./proxy.js; src/index.music-provider.test.ts pins it to

@@ -411,11 +411,12 @@ curl -X POST http://localhost:8402/v1/videos/generations \
 
 OpenClaw's music tool lists BlockRun's music models, with `minimax/music-2.5+` as the default:
 
-| Model                 | Provider     | Length                                    |
-| --------------------- | ------------ | ----------------------------------------- |
-| `minimax/music-2.5+`  | MiniMax      | full song, with optional lyrics (default) |
-| `google/lyria-3.5`    | Google Lyria | follows `duration_seconds` roughly        |
-| `google/lyria-3-clip` | Google Lyria | always 30 seconds                         |
+| Model                   | Provider     | Length                                                                       |
+| ----------------------- | ------------ | ---------------------------------------------------------------------------- |
+| `minimax/music-2.5+`    | MiniMax      | full song, with optional lyrics (default)                                    |
+| `google/lyria-3.5`      | Google Lyria | follows `duration_seconds` roughly                                           |
+| `google/lyria-3-clip`   | Google Lyria | always 30 seconds                                                            |
+| `elevenlabs/music-v2.5` | ElevenLabs   | exactly `duration_seconds` (5–240), billed per second, no lyrics; not on Arc |
 
 Over HTTP, ClawRouter pays for the track and saves it to local disk, rewriting `url` to `http://localhost:8402/audio/<file>.mp3`:
 

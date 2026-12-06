@@ -4,6 +4,20 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.345 — December 6, 2026
+
+### Added
+
+- **`musicgen` skill.** Music generation shipped in v0.12.341 and v0.12.342
+  but no skill described it, so an agent reading ClawRouter's skills had no
+  way to find it. The new skill covers the four models (MiniMax Music 2.5+,
+  Lyria 3.5, Lyria 3 Clip, ElevenLabs Music v2.5), when to pick each,
+  `POST /v1/audio/generations`, local file URLs, and the two requests the
+  gateway rejects before payment: lyrics on ElevenLabs, and
+  `duration_seconds` above 240. The headline `clawrouter` skill and the
+  README music table now list music as well; the README had been missing
+  ElevenLabs.
+
 ## v0.12.344 — December 5, 2026
 
 ### Added
