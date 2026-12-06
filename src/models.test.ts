@@ -20,7 +20,13 @@ describe("resolveModelAlias", () => {
     expect(resolveModelAlias("anthropic/sonnet")).toBe("anthropic/claude-sonnet-5.5");
     expect(resolveModelAlias("anthropic/claude")).toBe("anthropic/claude-sonnet-5.5");
     expect(resolveModelAlias("opus")).toBe("anthropic/claude-opus-5.5");
-    expect(resolveModelAlias("haiku")).toBe("anthropic/claude-haiku-4.5");
+    // Promoted 2026-12-05: 5.5 is a tenth of 4.5's price with a larger envelope.
+    expect(resolveModelAlias("haiku")).toBe("anthropic/claude-haiku-5.5");
+    expect(resolveModelAlias("anthropic/haiku")).toBe("anthropic/claude-haiku-5.5");
+    // Version pins stay on 4.5.
+    expect(resolveModelAlias("haiku-4")).toBe("anthropic/claude-haiku-4.5");
+    expect(resolveModelAlias("haiku-4.5")).toBe("anthropic/claude-haiku-4.5");
+    expect(resolveModelAlias("anthropic/claude-haiku-4-5")).toBe("anthropic/claude-haiku-4.5");
   });
 
   it("maps gpt5 shorthand to the stable GPT-5.6 Terra tier (not the flaky Sol tier — #202)", () => {
@@ -334,7 +340,14 @@ describe("capability flags vs blockrun's catalog", () => {
     // 2026-11-05: free/nemotron-3.5-bolt passed that bar, 8 of 8 on 64x64 PNGs
     // across Base and Solana, each answered by Bolt itself.
     const freeWithVision = BLOCKRUN_MODELS.filter((m) => m.inputPrice === 0 && m.vision);
-    expect(freeWithVision.map((m) => m.id)).toEqual(["free/nemotron-3.5-bolt"]);
+    //
+    // 2026-12-05: free/step-5-preview passed the same bar, 8 of 8 (red, blue,
+    // green, yellow on Base and Solana), every response's `model` field naming
+    // Step 5 itself.
+    expect(freeWithVision.map((m) => m.id).sort()).toEqual([
+      "free/nemotron-3.5-bolt",
+      "free/step-5-preview",
+    ]);
   });
 
   it("marks MiniMax M3 vision-capable so image_url requests reach it", () => {
@@ -474,7 +487,8 @@ describe("2026-10-20 live catalog sync", () => {
     ["tencent/hy4-preview", 0.834, 2.501, 1_048_576, 64_000, true, false],
     ["mistral/mistral-large-4", 1.36, 4.18, 524_288, 262_144, true, true],
     ["poolside/laguna-s-2.1", 0.09, 0.18, 1_048_576, 131_072, false, false],
-    ["free/muse-glimmer-30b", 0, 0, 131_072, 16_384, true, false],
+    // free/muse-glimmer-30b was here until its 2026-12-04 retirement — see the
+    // 2026-12-05 sync below.
   ];
 
   it.each(expected)(
@@ -516,8 +530,6 @@ describe("2026-10-20 live catalog sync", () => {
       "hy4-preview": "tencent/hy4-preview",
       "mistral-large-4": "mistral/mistral-large-4",
       "laguna-s": "poolside/laguna-s-2.1",
-      muse: "free/muse-glimmer-30b",
-      "nvidia/muse-glimmer-30b": "free/muse-glimmer-30b",
       "grok-video-1.5": "xai/grok-imagine-video-1.5",
     };
     for (const [alias, target] of Object.entries(pins)) {
@@ -815,5 +827,66 @@ describe("router-core 92f77ec funded re-probe: tool flags agree", () => {
     const m = BLOCKRUN_MODELS.find((x) => x.id === id);
     expect(m?.toolCalling).toBeUndefined();
     expect(m?.vision).toBe(true);
+  });
+});
+
+describe("2026-12-05 live catalog sync", () => {
+  // blockrun.ai/api/v1/models and sol.blockrun.ai/api/v1/models on 2026-12-05:
+  // both gateways serve the same nine free models for the first time.
+  it("carries Claude Haiku 5.5 at gateway pricing and envelope", () => {
+    expect(BLOCKRUN_MODELS.find((m) => m.id === "anthropic/claude-haiku-5.5")).toMatchObject({
+      inputPrice: 0.1,
+      outputPrice: 0.5,
+      contextWindow: 1_000_000,
+      maxOutput: 128_000,
+      reasoning: true,
+      vision: true,
+      toolCalling: true,
+    });
+    expect(TOP_MODELS).toContain("anthropic/claude-haiku-5.5");
+    for (const pin of [
+      "haiku-5.5",
+      "haiku-5-5",
+      "claude-haiku-5-5",
+      "anthropic/claude-haiku-5-5",
+    ]) {
+      expect(resolveModelAlias(pin), pin).toBe("anthropic/claude-haiku-5.5");
+    }
+  });
+
+  it("lists Step 5 Preview as a free vision rung and keeps Inkling pin-only", () => {
+    const step = BLOCKRUN_MODELS.find((m) => m.id === "free/step-5-preview");
+    expect(step).toMatchObject({
+      inputPrice: 0,
+      outputPrice: 0,
+      contextWindow: 1_048_576,
+      maxOutput: 32_768,
+      vision: true,
+    });
+    expect(step?.toolCalling).toBeUndefined();
+    expect(TOP_MODELS).toContain("free/step-5-preview");
+    for (const pin of ["step-5", "step5", "step-5-preview", "stepfun/step-5-preview"]) {
+      expect(resolveModelAlias(pin), pin).toBe("free/step-5-preview");
+    }
+    // 0 of 9 probes reached Inkling itself: routable by pin, never picked for you.
+    const inkling = BLOCKRUN_MODELS.find((m) => m.id === "free/inkling-2-small");
+    expect(inkling).toMatchObject({ inputPrice: 0, outputPrice: 0, contextWindow: 1_048_576 });
+    expect(inkling?.vision).toBeUndefined();
+    expect(TOP_MODELS).not.toContain("free/inkling-2-small");
+    expect(resolveModelAlias("inkling")).toBe("free/inkling-2-small");
+  });
+
+  it("retires Muse Glimmer the way the gateway does", () => {
+    // NVIDIA 410 Gone on every key, 2026-12-04; the gateways redirect it to
+    // nemotron-3-super-120b. Shorthands follow; the full ids stay pinnable.
+    const muse = BLOCKRUN_MODELS.find((m) => m.id === "free/muse-glimmer-30b");
+    expect(muse).toMatchObject({ deprecated: true, fallbackModel: "free/nemotron-3-super-120b" });
+    expect(TOP_MODELS).not.toContain("free/muse-glimmer-30b");
+    for (const alias of ["muse", "muse-glimmer", "muse-glimmer-30b"]) {
+      expect(resolveModelAlias(alias), alias).toBe("free/nemotron-3-super-120b");
+    }
+    expect(resolveModelAlias("nvidia/muse-glimmer-30b")).toBe("free/muse-glimmer-30b");
+    // blockrun's /free-llama page leads with Bolt now.
+    expect(resolveModelAlias("llama-free")).toBe("free/nemotron-3.5-bolt");
   });
 });

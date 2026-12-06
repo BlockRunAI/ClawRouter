@@ -38,6 +38,9 @@ describe("free model upstream ids", () => {
     // wrong, and a silent regression here is a permanently dead cascade rung.
     expect(toUpstreamModelId("free/north-mini-code")).toBe("cohere/north-mini-code");
     expect(toUpstreamModelId("free/laguna-xs-2.1")).toBe("poolside/laguna-xs-2.1");
+    // blockrun 2026-12-04: NVIDIA-hosted, but listed under the makers' ids.
+    expect(toUpstreamModelId("free/step-5-preview")).toBe("stepfun/step-5-preview");
+    expect(toUpstreamModelId("free/inkling-2-small")).toBe("thinkingmachines/inkling-2-small");
   });
 
   it("maps every other free model to nvidia/<basename>", () => {

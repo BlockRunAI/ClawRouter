@@ -50,6 +50,35 @@ describe("shared catalog adapter", () => {
     expect(MODEL_ALIASES).toEqual(aliases);
   });
 
+  it("matches a maker-namespaced free row to its free/ entry instead of adding a twin", async () => {
+    // The projection keys catalog rows by upstream id. It used to keep its own
+    // copy of the free/ → upstream overrides, so a free model hosted under its
+    // maker's namespace (stepfun/, thinkingmachines/) could be projected under
+    // the wrong id while the proxy sent requests to the right one.
+    const freeRow = (id: string) => ({
+      ...row(id, 0),
+      billing_mode: "free",
+      pricing: { input: 0, output: 0 },
+    });
+    const client = createClawCatalog({
+      network: "base",
+      apiBase: "https://base.test",
+      catalogUrl: "",
+      ttlMs: 0,
+      fetch: async () =>
+        json({
+          data: [freeRow("stepfun/step-5-preview"), freeRow("thinkingmachines/inkling-2-small")],
+        }),
+    });
+    const view = await client.refresh();
+    const ids = view.models.map((m) => m.id);
+    expect(ids).toContain("free/step-5-preview");
+    expect(ids).toContain("free/inkling-2-small");
+    expect(ids).not.toContain("stepfun/step-5-preview");
+    expect(ids).not.toContain("thinkingmachines/inkling-2-small");
+    expect(view.freeIds.has("free/step-5-preview")).toBe(true);
+  });
+
   it("isolates accounts/networks and never sends a key or payment headers to policy", async () => {
     const requests: { url: string; auth: string | null; redirect?: RequestRedirect }[] = [];
     const fetcher: typeof fetch = async (input, init) => {

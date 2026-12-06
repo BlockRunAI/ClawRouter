@@ -107,6 +107,7 @@ import {
   resolveModelAlias,
   isReasoningModel,
   getActivePromoPrice,
+  toUpstreamModelId,
 } from "./models.js";
 import { DEFAULT_MAX_TOKENS, resolveMaxTokens } from "./max-tokens.js";
 import { withPlatformFee } from "./platform-fee.js";
@@ -304,6 +305,12 @@ const ROUTING_PROFILES = new Set([
 //   6. llama-vision — slowest (~18 tok/s), so last; it is here because it is the
 //                   only free Llama NVIDIA still serves.
 //
+// 2026-12-05: step-5-preview joins after Bolt — the second free model proven to
+// read images (8 of 8 solid-colour probes on Base and Solana, each answered by
+// Step 5 itself), 1M ctx, about a second. Next to Bolt so an image turn that
+// misses one vision rung lands on the other before the text-only rungs.
+// inkling-2-small (same blockrun drop) stays out: 0 of 9 probes reached it.
+//
 // 2026-09-08: nemotron-3-nano-30b (was rung 2, "fastest in the tier") left the
 // cascade. NVIDIA deprovisioned it for blockrun's account — a structured
 // per-account 404 — and the gateway delisted it and now redirects it to
@@ -313,6 +320,7 @@ const FREE_MODELS = new Set([
   "free/nemotron-3.5-lightning", // free-tier default — 1M ctx, thinking mode
   "free/laguna-xs-2.1", // coding, ~161 tok/s — on our NVIDIA key
   "free/nemotron-3.5-bolt", // about a second, reads images
+  "free/step-5-preview", // about a second, reads images, 1M ctx
   "free/nemotron-3-nano-omni-30b-a3b-reasoning", // 256K ctx, reasoning
   "free/nemotron-3-super-120b", // reasoning; rescued often when capacity is short
   "free/nemotron-3-ultra-550b", // largest free model, 1M ctx — but slow + flaky
@@ -395,36 +403,9 @@ function pickFreeModel(excludeList?: Set<string>): string | undefined {
 }
 // Keep backward-compat constant for places that don't have excludeList in scope
 const FREE_MODEL = "free/nemotron-3.5-lightning";
-/**
- * Free models whose upstream id is NOT `nvidia/<basename>`.
- *
- * The free tier stopped being NVIDIA-only on 2026-08-30 (blockrun #448): two of
- * its models are hosted under their own maker's namespace upstream. The `free/`
- * prefix stays ClawRouter's picker convention for all of them — a picker row
- * reading `cohere/north-mini-code` gives a user no way to tell it is free — so
- * the exceptions are named here instead of leaking into the id.
- *
- * A wrong value here is a 400 on every request to that model, so each one is
- * covered by a unit test.
- */
-const FREE_UPSTREAM_OVERRIDES: Record<string, string> = {
-  "free/north-mini-code": "cohere/north-mini-code",
-  "free/laguna-xs-2.1": "poolside/laguna-xs-2.1",
-};
-
-/**
- * Map free/xxx model IDs to their upstream BlockRun ID.
- * The "free/" prefix is a ClawRouter convention for the /model picker; upstream
- * they are `nvidia/xxx` by default, or whatever FREE_UPSTREAM_OVERRIDES says.
- */
-export function toUpstreamModelId(modelId: string): string {
-  const override = FREE_UPSTREAM_OVERRIDES[modelId];
-  if (override) return override;
-  if (modelId.startsWith("free/")) {
-    return "nvidia/" + modelId.slice("free/".length);
-  }
-  return modelId;
-}
+// The free/ → upstream id map lives in models.ts so the catalog projection
+// reads the same one; re-exported for existing callers and tests.
+export { toUpstreamModelId };
 const MAX_MESSAGES = 200; // BlockRun API limit - truncate older messages if exceeded
 const CONTEXT_LIMIT_KB = 5120; // Server-side limit: 5MB in KB
 const HEARTBEAT_INTERVAL_MS = 2_000;
