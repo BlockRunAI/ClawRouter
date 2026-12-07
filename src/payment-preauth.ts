@@ -268,7 +268,8 @@ export function createPayFetchWithPreAuth(
       // fail the request rather than risk paying twice.
       let paymentInFlight = false;
       try {
-        const payload = await client.createPaymentPayload(cached.paymentRequired);
+        // Copied: spend reservations are keyed on the selected terms object.
+        const payload = await client.createPaymentPayload(structuredClone(cached.paymentRequired));
         const headers = httpClient.encodePaymentSignatureHeader(payload);
         const preAuthRequest = request.clone();
         for (const [key, value] of Object.entries(headers)) {

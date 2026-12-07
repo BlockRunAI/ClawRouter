@@ -19,6 +19,11 @@ import { base } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { deriveAllKeys } from "./wallet.js";
 import { createPayFetchWithPreAuth } from "./payment-preauth.js";
+import {
+  InMemorySpendControlStorage,
+  SpendControl,
+  registerSpendPolicyHook,
+} from "./spend-control.js";
 
 const MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
@@ -303,6 +308,38 @@ describe("payment pre-auth — per-request pricing safety", () => {
     // clean unpaid request + paid retry is correct and charges exactly once.
     expect(gw.calls.map((c) => c.paid)).toEqual([false, true]);
     spy.mockRestore();
+  });
+
+  it("records the spend of every concurrent payment that reuses the same cached terms", async () => {
+    const gw = fakeGateway();
+    const client = testClient();
+    const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
+    control.setLimit("hourly", 1);
+    registerSpendPolicyHook(client, control);
+    const pay = createPayFetchWithPreAuth(gw.fn, client, undefined, {
+      estimateAmount: () => "1000",
+    });
+
+    await pay(URL, { method: "POST", body: body() }); // seed the cache
+    expect(control.getHistory()).toHaveLength(1);
+    gw.calls.length = 0;
+
+    // Hold each payment after its reservation until both have reserved.
+    let reserved = 0;
+    let release!: () => void;
+    const bothReserved = new Promise<void>((resolve) => (release = resolve));
+    client.onBeforePaymentCreation(async () => {
+      if (++reserved === 2) release();
+      await bothReserved;
+    });
+
+    await Promise.all([
+      pay(URL, { method: "POST", body: body() }),
+      pay(URL, { method: "POST", body: body() }),
+    ]);
+
+    expect(gw.calls.map((c) => c.paid)).toEqual([true, true]); // both pre-paid
+    expect(control.getHistory()).toHaveLength(3);
   });
 
   it("hands every send the caller's own signal, so an abort survives GC of the Request", async () => {
