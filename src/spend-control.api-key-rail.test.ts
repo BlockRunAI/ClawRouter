@@ -19,6 +19,7 @@ import {
   InMemorySpendControlStorage,
   SpendControl,
   SpendPolicyError,
+  UnreadableSpendPolicyError,
   withSpendPolicy,
 } from "./spend-control.js";
 
@@ -186,5 +187,30 @@ describe("withSpendPolicy on the API-key rail", () => {
         publishOnce(0.001),
       )("https://api.blockrun.ai/v1/chat/completions"),
     ).rejects.toThrow(/unreadable/i);
+  });
+
+  it("refuses billable calls when the policy file was unreadable at startup", async () => {
+    class UnreadableStorage extends InMemorySpendControlStorage {
+      override load(): never {
+        throw new UnreadableSpendPolicyError(new Error("EACCES: permission denied"));
+      }
+    }
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const c = new SpendControl({ storage: new UnreadableStorage() });
+    errors.mockRestore();
+    const inner = vi.fn(async () => ok());
+    // Both publish 0, as a free model and an unpriced partner route do.
+    const fetchWithPolicy = withSpendPolicy(
+      inner,
+      c,
+      () => 0,
+      (input) => String(input).endsWith("/free"),
+    );
+
+    await expect(fetchWithPolicy("https://api.blockrun.ai/v1/paid")).rejects.toThrow(/unreadable/i);
+    expect(inner).not.toHaveBeenCalled();
+
+    await fetchWithPolicy("https://api.blockrun.ai/v1/free");
+    expect(inner).toHaveBeenCalledOnce();
   });
 });

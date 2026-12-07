@@ -1419,10 +1419,18 @@ export function withSpendPolicy(
   inner: PayFetch,
   control: SpendControl,
   consumeEstimateUsd: () => number | undefined,
+  isUnbillable?: (input: RequestInfo | URL, init?: RequestInit) => boolean,
 ): PayFetch {
   return async (input, init) => {
     const published = consumeEstimateUsd();
-    if (published === undefined || !control.hasAmountLimits()) return inner(input, init);
+    if (published === undefined) return inner(input, init);
+    // A policy file that failed to load leaves no limits in memory, so "no
+    // limits" only means "none configured" when the file was read.
+    const passThrough =
+      control.getPolicyFileError() === undefined
+        ? !control.hasAmountLimits()
+        : isUnbillable?.(input, init);
+    if (passThrough) return inner(input, init);
 
     const estimate = Number.isFinite(published) && published > 0 ? published : 0;
 

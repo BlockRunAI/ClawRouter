@@ -2879,6 +2879,35 @@ function capMessagesRequest(
 const ZERO_CAP_FREE_READ =
   /^\/v1\/(?:models|usage|balance|audio\/models|audio\/voices|images\/models|video\/models|health\/[^/]+)$/;
 
+/** True for a key-rail call that cannot bill: a free model on the chat routes, or a listed read. */
+function isUnbillableCall(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  isFree: (model: string) => boolean,
+): boolean {
+  const { pathname } = new URL(input instanceof Request ? input.url : String(input));
+  const path = pathname.slice(Math.max(pathname.indexOf("/v1/"), 0));
+  const method = (init?.method ?? "GET").toUpperCase();
+
+  if (/^\/v1\/(?:chat\/completions|messages)$/.test(path)) {
+    const body = init?.body;
+    let model: unknown;
+    try {
+      const text =
+        typeof body === "string"
+          ? body
+          : body instanceof Uint8Array
+            ? Buffer.from(body).toString()
+            : "";
+      model = (JSON.parse(text) as { model?: unknown }).model;
+    } catch {
+      model = undefined;
+    }
+    return typeof model === "string" && isFree(model);
+  }
+  return ZERO_CAP_FREE_READ.test(path) && (method === "GET" || method === "HEAD");
+}
+
 /**
  * The key rail's half of a $0 cap. Nothing is signed on this rail, so nothing
  * shows what a call costs: the bearer token is billed server-side. Let through
@@ -2891,30 +2920,7 @@ function withZeroCapGuard(
   isFree: (model: string) => boolean,
 ): (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> {
   return async (input, init) => {
-    const { pathname } = new URL(input instanceof Request ? input.url : String(input));
-    const path = pathname.slice(Math.max(pathname.indexOf("/v1/"), 0));
-    const method = (init?.method ?? "GET").toUpperCase();
-
-    let allowed: boolean;
-    if (/^\/v1\/(?:chat\/completions|messages)$/.test(path)) {
-      const body = init?.body;
-      let model: unknown;
-      try {
-        const text =
-          typeof body === "string"
-            ? body
-            : body instanceof Uint8Array
-              ? Buffer.from(body).toString()
-              : "";
-        model = (JSON.parse(text) as { model?: unknown }).model;
-      } catch {
-        model = undefined;
-      }
-      allowed = typeof model === "string" && isFree(model);
-    } else {
-      allowed = ZERO_CAP_FREE_READ.test(path) && (method === "GET" || method === "HEAD");
-    }
-    if (!allowed) throw new CostCapError(ZERO_CAP_REFUSAL);
+    if (!isUnbillableCall(input, init, isFree)) throw new CostCapError(ZERO_CAP_REFUSAL);
     return inner(input, init);
   };
 }
@@ -3775,6 +3781,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
               if (store) store.estimatedUsd = undefined; // consume: polls are not billable
               return published;
             },
+            (input, init) => isUnbillableCall(input, init, isFreeForCap),
           ),
         )
       : createPayFetchWithPreAuth(fetch, x402!, undefined, {
