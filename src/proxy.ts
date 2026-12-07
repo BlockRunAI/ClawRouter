@@ -1,4 +1,5 @@
 import { createClawCatalog, fallbackCatalog, type ModelCatalogView } from "./model-catalog.js";
+import { aiaxResponse } from "./aiax.js";
 import type { BlockRunModel } from "./models.js";
 /**
  * Local x402 Proxy Server
@@ -4044,6 +4045,20 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
         const models = buildProxyModelList(undefined, catalog.current());
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ object: "list", data: models }));
+        return;
+      }
+
+      // --- AIAX: a small manifest, then one section, from the same catalog as /v1/models ---
+      if (req.url?.startsWith("/aiax/") && req.method === "GET") {
+        const body = aiaxResponse(
+          new URL(req.url, "http://localhost").pathname,
+          catalog.current().models,
+          new Date().toISOString(),
+        );
+        res.writeHead(body ? 200 : 404, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify(body ?? { error: "unknown AIAX path; start at /aiax/manifest.json" }),
+        );
         return;
       }
 
