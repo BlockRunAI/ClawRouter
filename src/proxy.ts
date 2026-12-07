@@ -5418,6 +5418,8 @@ type ModelRequestResult = {
    * may pay this request again: no retry, no fallback model, no timeout path.
    */
   paymentInDoubt?: boolean;
+  /** A signed payment was answered with a 5xx and may have settled: only free models may follow. */
+  maybeCharged?: boolean;
 };
 
 /**
@@ -5525,6 +5527,11 @@ async function tryModelRequest(
     // If body isn't valid JSON, use as-is
   }
 
+  // Whether this attempt signed a payment that was not proven uncharged.
+  const requestStore = paymentStore.getStore();
+  const signedBefore = requestStore?.signedPayments ?? 0;
+  const paymentSigned = () => (requestStore?.signedPayments ?? 0) > signedBefore;
+
   try {
     const response = await payFetch(upstreamUrl, {
       method,
@@ -5547,6 +5554,7 @@ async function tryModelRequest(
         isProviderError: category !== null,
         errorCategory: category ?? undefined,
         upstreamRequestId: blockrunRequestId(response),
+        maybeCharged: response.status >= 500 && paymentSigned(),
       };
     }
 
@@ -5643,6 +5651,20 @@ async function tryModelRequest(
         isProviderError: false,
         errorCategory: "payment_error",
         refusedLocally: true,
+      };
+    }
+    if (paymentSigned()) {
+      const message = `payment sent, outcome unknown: ${describeFetchError(err)}`;
+      console.error(`[ClawRouter] ${modelId} ${message}`);
+      return {
+        success: false,
+        errorBody: JSON.stringify({
+          error: { message, type: "payment_in_doubt", code: "payment_in_doubt" },
+        }),
+        errorStatus: 502,
+        isProviderError: false,
+        errorCategory: "payment_error",
+        paymentInDoubt: true,
       };
     }
     // Name the connection that broke. undici collapses every network failure
@@ -7707,6 +7729,11 @@ async function proxyRequest(
         recordOutcome(model, requestKind, false);
       }
     };
+    const keepOnlyFreeAfter = (index: number) => {
+      modelsToTry = modelsToTry.filter(
+        (m, idx) => idx <= index || catalog.freeIds.has(resolveModelAlias(m)),
+      );
+    };
 
     for (let i = 0; i < modelsToTry.length; i++) {
       const tryModel = modelsToTry[i];
@@ -7763,6 +7790,7 @@ async function proxyRequest(
       // entry so an identical retry could pay again. A client that left before
       // anything was signed still gets the disconnect cleanup below.
       if (result.paymentInDoubt && (finishForRetry || !clientDisconnected())) {
+        if (modelController.signal.aborted) recordAttempt(tryModel, result, true);
         lastError = {
           body: result.errorBody || "payment outcome unknown",
           status: result.errorStatus || 502,
@@ -7780,6 +7808,8 @@ async function proxyRequest(
       if (globalController.signal.aborted) {
         throw abortError();
       }
+
+      if (result.maybeCharged) keepOnlyFreeAfter(i);
 
       // If the per-model timeout fired (but not global), treat as fallback-worthy error.
       // Remembered on the last attempt too: it comes back as a network error
@@ -7895,6 +7925,7 @@ async function proxyRequest(
         isExplicitPin &&
         isLastAttempt &&
         isRetryableServerError &&
+        !result.maybeCharged &&
         !globalController.signal.aborted
       ) {
         console.log(
@@ -8064,6 +8095,7 @@ async function proxyRequest(
                 });
                 break;
               }
+              if (retryResult.maybeCharged) keepOnlyFreeAfter(i);
               // Retry also failed — fall through to markRateLimited
             }
           }
