@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { generatePrivateKey } from "viem/accounts";
 
 import { startProxy, type ProxyHandle } from "./proxy.js";
+import { CAIP2_BASE, InMemorySpendControlStorage, SpendControl } from "./spend-control.js";
 
 /**
  * Regression test for the chat path (`/v1/chat/completions`) leaving its paid
@@ -110,5 +111,114 @@ describe("chat completions upstream call on client abort", () => {
     // (it used to surface as "Request timed out after 300000ms").
     await new Promise((r) => setTimeout(r, 200));
     expect(onErrorCalls).toEqual([]);
+  }, 10_000);
+});
+
+describe("chat completions retry after the client left a paid call", () => {
+  let upstream: Server;
+  let proxy: ProxyHandle;
+  let paidHits = 0;
+  let releaseFirst: () => void = () => {};
+
+  const challenge = Buffer.from(
+    JSON.stringify({
+      x402Version: 2,
+      resource: { url: "http://127.0.0.1/v1/chat/completions" },
+      accepts: [
+        {
+          scheme: "exact",
+          network: CAIP2_BASE,
+          amount: "8000",
+          asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          payTo: "0x1aA67D6375b98C476C427C7aca397045F52e25E1",
+          maxTimeoutSeconds: 60,
+          extra: { name: "USD Coin", version: "2" },
+        },
+      ],
+    }),
+  ).toString("base64");
+
+  beforeAll(async () => {
+    upstream = createServer((req: IncomingMessage, res: ServerResponse) => {
+      req.resume();
+      req.on("end", () => {
+        if (!req.headers["payment-signature"] && !req.headers["x-payment"]) {
+          res.writeHead(402, { "Content-Type": "application/json", "PAYMENT-REQUIRED": challenge });
+          res.end(JSON.stringify({ error: "payment required" }));
+          return;
+        }
+        const hit = ++paidHits;
+        const answer = () => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              id: `chatcmpl-${hit}`,
+              object: "chat.completion",
+              choices: [
+                {
+                  index: 0,
+                  message: { role: "assistant", content: `answer ${hit}` },
+                  finish_reason: "stop",
+                },
+              ],
+            }),
+          );
+        };
+        // Hold the first paid call until the client has left.
+        if (hit === 1) releaseFirst = answer;
+        else answer();
+      });
+    });
+
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const addr = upstream.address() as AddressInfo;
+
+    proxy = await startProxy({
+      wallet: generatePrivateKey(),
+      apiBase: `http://127.0.0.1:${addr.port}`,
+      port: 0,
+      skipBalanceCheck: true,
+      spendControl: new SpendControl({ storage: new InMemorySpendControlStorage() }),
+    });
+  }, 10_000);
+
+  afterAll(async () => {
+    await proxy?.close();
+    upstream.closeAllConnections?.();
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  });
+
+  it("answers an identical retry without paying again", async () => {
+    const send = (signal?: AbortSignal) =>
+      fetch(`${proxy.baseUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "openai/gpt-4o",
+          max_tokens: 50,
+          messages: [{ role: "user", content: "paid disconnect probe" }],
+          stream: false,
+        }),
+        signal,
+      });
+
+    const client = new AbortController();
+    const first = send(client.signal).catch(() => undefined);
+    const deadline = Date.now() + 5_000;
+    while (paidHits === 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(paidHits).toBe(1);
+    client.abort();
+    await first;
+    // Let the proxy observe the disconnect before the gateway answers.
+    await new Promise((r) => setTimeout(r, 200));
+    releaseFirst();
+
+    const retry = await send();
+    expect(retry.status).toBe(200);
+    const body = (await retry.json()) as { choices: Array<{ message: { content: string } }> };
+    expect(body.choices[0].message.content).toBe("answer 1");
+    expect(paidHits).toBe(1);
   }, 10_000);
 });

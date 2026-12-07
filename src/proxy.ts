@@ -44,6 +44,10 @@ const paymentStore = new AsyncLocalStorage<
     sessionSpend?: SessionSpend;
     /** Signature mark of the Solana batch pay() in progress (see solanaBatch.begin). */
     batchMark?: number;
+    /** Payments signed for this request, minus those proven not charged. */
+    signedPayments?: number;
+    /** `signedPayments` when the batch pay() in progress began. */
+    signedBeforeBatch?: number;
   } & JobPollScope
 >();
 import { finished, Readable, Transform } from "node:stream";
@@ -3637,7 +3641,10 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
       const amountUsd = amountMicros / 1_000_000;
       // Write to request-scoped store (if available)
       const store = paymentStore.getStore();
-      if (store) store.amountUsd = amountUsd;
+      if (store) {
+        store.amountUsd = amountUsd;
+        store.signedPayments = (store.signedPayments ?? 0) + 1;
+      }
       console.log(
         `[ClawRouter] Payment signed on ${chain} (${network}) — $${amountUsd.toFixed(6)}`,
       );
@@ -3701,7 +3708,10 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
       begin: () => {
         const store = paymentStore.getStore();
         const mark = store?.sessionSpend?.signatureMark();
-        if (store) store.batchMark = mark;
+        if (store) {
+          store.batchMark = mark;
+          store.signedBeforeBatch = store.signedPayments;
+        }
         return mark;
       },
       settle: (mark, outcome) => {
@@ -3718,7 +3728,10 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
             if (outcome.chargedMicros !== undefined) spend.settleLastSigned(outcome.chargedMicros);
           }
         } else if (outcome.kind === "not_charged") {
-          if (store) store.amountUsd = 0;
+          if (store) {
+            store.amountUsd = 0;
+            store.signedPayments = store.signedBeforeBatch;
+          }
           if (spend && mark !== undefined) spend.voidSignedSince(mark, false);
         } else if (spend && mark !== undefined) {
           spend.voidSignedSince(mark, true);
@@ -3776,7 +3789,11 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           onPayment: options.onPayment,
           // A 402 answer to a signed payment means the gateway declined it and
           // nothing settled — take it back off the session's budget.
-          onPaymentDeclined: () => paymentStore.getStore()?.sessionSpend?.voidLastSigned(),
+          onPaymentDeclined: () => {
+            const store = paymentStore.getStore();
+            if (store?.signedPayments) store.signedPayments--;
+            store?.sessionSpend?.voidLastSigned();
+          },
           solanaBatch,
         });
 
@@ -7292,13 +7309,17 @@ async function proxyRequest(
 
   // --- Client disconnect cleanup ---
   let completed = false;
+  // Aborting does not undo a payment: once one is signed, the request runs on
+  // without its client so an identical retry gets the answer instead of paying.
+  let finishForRetry = false;
+  const mayHavePaid = () => (requestStore?.signedPayments ?? 0) > 0;
   res.on("close", () => {
     if (heartbeatInterval) {
       clearInterval(heartbeatInterval);
       heartbeatInterval = undefined;
     }
     // Remove from in-flight if client disconnected before completion
-    if (!completed) {
+    if (!completed && !mayHavePaid()) {
       deduplicator.removeInflight(dedupKey);
     }
   });
@@ -7331,6 +7352,10 @@ async function proxyRequest(
       : new Error(`Request timed out after ${timeoutMs}ms`);
   const onClientClose = () => {
     if (!res.writableEnded && !globalController.signal.aborted) {
+      if (mayHavePaid()) {
+        finishForRetry = true;
+        return;
+      }
       console.log(`[ClawRouter] Client disconnected — aborting upstream request`);
       globalController.abort();
     }
@@ -7691,6 +7716,8 @@ async function proxyRequest(
       if (globalController.signal.aborted) {
         throw abortError();
       }
+      // The client left during a paid attempt that failed: start no other one
+      if (finishForRetry) break;
 
       console.log(`[ClawRouter] Trying model ${i + 1}/${modelsToTry.length}: ${tryModel}`);
 
@@ -7733,9 +7760,9 @@ async function proxyRequest(
       // before the timeout branch, which would otherwise move to the next model
       // and sign a new payment for the same request, and before the global
       // deadline, which would report a generic timeout and drop the dedup
-      // entry so an identical retry could pay again. A client that left still
-      // gets the disconnect cleanup below.
-      if (result.paymentInDoubt && !clientDisconnected()) {
+      // entry so an identical retry could pay again. A client that left before
+      // anything was signed still gets the disconnect cleanup below.
+      if (result.paymentInDoubt && (finishForRetry || !clientDisconnected())) {
         lastError = {
           body: result.errorBody || "payment outcome unknown",
           status: result.errorStatus || 502,
@@ -7874,7 +7901,7 @@ async function proxyRequest(
           `[ClawRouter] Explicit pin ${tryModel} got ${result.errorCategory} (HTTP ${result.errorStatus ?? "?"}), retrying once in 500ms`,
         );
         await new Promise<void>((resolve) => setTimeout(resolve, 500));
-        if (!globalController.signal.aborted) {
+        if (!globalController.signal.aborted && !finishForRetry) {
           // The first attempt consumed the published estimate; this retry is a
           // second billable dispatch and needs its own.
           publishDispatchCost(attemptEst ? Number(attemptEst) / 1_000_000 : 0);
@@ -7968,7 +7995,7 @@ async function proxyRequest(
               `[ClawRouter] Rate-limited on ${tryModel}, retrying in 200ms before failover`,
             );
             await new Promise<void>((resolve) => setTimeout(resolve, 200));
-            if (!globalController.signal.aborted) {
+            if (!globalController.signal.aborted && !finishForRetry) {
               // Second billable dispatch — republish, the first one consumed it.
               publishDispatchCost(attemptEst ? Number(attemptEst) / 1_000_000 : 0);
               const retryController = new AbortController();
@@ -8843,8 +8870,26 @@ async function proxyRequest(
       heartbeatInterval = undefined;
     }
 
-    // Remove in-flight entry so retries aren't blocked
-    deduplicator.removeInflight(dedupKey);
+    if (finishForRetry && !deduplicator.getCached(dedupKey)) {
+      // Paid, but the answer was lost: an identical retry must not pay again
+      deduplicator.complete(dedupKey, {
+        status: 502,
+        headers: { "content-type": "application/json" },
+        body: Buffer.from(
+          JSON.stringify({
+            error: {
+              message: "payment outcome unknown",
+              type: "payment_in_doubt",
+              code: "payment_in_doubt",
+            },
+          }),
+        ),
+        completedAt: Date.now(),
+      });
+    } else {
+      // Remove in-flight entry so retries aren't blocked
+      deduplicator.removeInflight(dedupKey);
+    }
 
     // Client hung up and we aborted the upstream on purpose: nobody is
     // listening for a response, the balance cache is not suspect, and
