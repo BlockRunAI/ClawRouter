@@ -2,8 +2,8 @@
   "$schema": "https://blockrun.ai/brand/numbers.schema.json",
   "version": 1,
   "models": {
-    "chatVisible": 93,
-    "totalVisible": 124,
+    "chatVisible": 94,
+    "totalVisible": 125,
     "free": 9,
     "freeWithheld": 31,
     "image": 15,
