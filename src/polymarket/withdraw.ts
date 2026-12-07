@@ -29,7 +29,7 @@ import { getPolymarketAccount } from "./client.js";
 import type { ToolResult } from "./orders.js";
 import { mapClobError } from "./orders.js";
 import { getFundsAddress } from "./positions.js";
-import { sendWalletBatch } from "./relayer.js";
+import { submitWalletBatch } from "./relayer.js";
 import { getPublicClient } from "./setup.js";
 import { signUnderSpendPolicy, type PolymarketSpendDeps } from "./spend-policy.js";
 import { usdToBaseUnits } from "./units.js";
@@ -155,7 +155,7 @@ export async function withdrawFunds(
       args: [bridgeEvm, amountRaw],
     });
     const eoa = getSigType() !== 3;
-    const txHash = await signUnderSpendPolicy(
+    const submitted = await signUnderSpendPolicy(
       deps,
       {
         payTo: recipient,
@@ -166,12 +166,11 @@ export async function withdrawFunds(
       "polymarket withdraw",
       async () => {
         if (!eoa) {
-          const res = await sendWalletBatch(
+          return submitWalletBatch(
             [{ target: PUSD_COLLATERAL, value: "0", data }],
             owner,
             "Withdraw",
           );
-          return res.transactionHash;
         }
         const account = getPolymarketAccount();
         const wallet = createWalletClient({
@@ -179,17 +178,23 @@ export async function withdrawFunds(
           chain: polygon,
           transport: http(POLYGON_RPC_URLS[0]),
         });
-        return wallet.sendTransaction({
+        const hash = await wallet.sendTransaction({
           to: PUSD_COLLATERAL as Hex,
           data,
           chain: polygon,
           account,
         });
+        return {
+          wait: async () => {
+            await getPublicClient().waitForTransactionReceipt({ hash });
+            return { transactionHash: hash };
+          },
+        };
       },
     );
-    // Signed = spend; the receipt wait sits outside so a slow confirmation
+    // Signed = spend; the confirmation wait sits outside so a slow confirmation
     // cannot release a reservation for a transfer that was already broadcast.
-    if (eoa) await getPublicClient().waitForTransactionReceipt({ hash: txHash as Hex });
+    const { transactionHash: txHash } = await submitted.wait();
 
     return {
       text: [

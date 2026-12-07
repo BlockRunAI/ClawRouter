@@ -14,6 +14,7 @@ import { RelayClient, type DepositWalletCall } from "@polymarket/builder-relayer
 import { BuilderConfig } from "@polymarket/builder-signing-sdk";
 import { ClobClient } from "@polymarket/clob-client-v2";
 import { createWalletClient, http, type Hex } from "viem";
+import type { PrivateKeyAccount } from "viem/accounts";
 import { polygon } from "viem/chains";
 import { getPolymarketAccount } from "./client.js";
 import { CLOB_HOST, POLYGON_CHAIN_ID, POLYGON_RPC_URLS, RELAYER_URL } from "./constants.js";
@@ -91,15 +92,19 @@ async function getOrCreateBuilderCreds(): Promise<{
  */
 export async function getRelayClient(): Promise<RelayClient> {
   if (_relayClient) return _relayClient;
+  _relayClient = await createRelayClient(getPolymarketAccount());
+  return _relayClient;
+}
+
+async function createRelayClient(account: PrivateKeyAccount): Promise<RelayClient> {
   const walletClient = createWalletClient({
-    account: getPolymarketAccount(),
+    account,
     chain: polygon,
     transport: http(POLYGON_RPC_URLS[0]),
   });
   const builderCreds = await getOrCreateBuilderCreds();
   const builderConfig = new BuilderConfig({ localBuilderCreds: builderCreds });
-  _relayClient = new RelayClient(RELAYER_URL, POLYGON_CHAIN_ID, walletClient, builderConfig);
-  return _relayClient;
+  return new RelayClient(RELAYER_URL, POLYGON_CHAIN_ID, walletClient, builderConfig);
 }
 
 /** CREATE2-derived deposit wallet address for the local key (pre-deploy safe). */
@@ -146,6 +151,61 @@ export async function deployDepositWallet(): Promise<{ transactionHash?: string 
   return { transactionHash: confirmed.transactionHash };
 }
 
+/** The SDK folds the HTTP reply into the error message as JSON; a 4xx other than 408 is a refusal. */
+function isRelayerRefusal(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  const status = Number(/"status":\s*(\d{3})\b/.exec(message)?.[1]);
+  return status >= 400 && status < 500 && status !== 408;
+}
+
+/**
+ * Submit a signed WALLET batch without waiting for confirmation. Throws only
+ * when the batch cannot execute; if the submit reply is lost, the relayer may
+ * still hold the signed batch, so the error surfaces from `wait` instead.
+ */
+export async function submitWalletBatch(
+  calls: DepositWalletCall[],
+  depositWallet: string,
+  description: string,
+): Promise<{ wait: () => Promise<{ transactionHash?: string }> }> {
+  // The SDK signs right before it submits, so an error with no signature is a batch never sent.
+  let signed = false;
+  const account = getPolymarketAccount();
+  const signTypedData = async (typedData: never) => {
+    const signature = await account.signTypedData(typedData);
+    signed = true;
+    return signature;
+  };
+  const client = await createRelayClient({
+    ...account,
+    signTypedData: signTypedData as PrivateKeyAccount["signTypedData"],
+  });
+  const deadline = String(Math.floor(Date.now() / 1000) + 300);
+  let response: Awaited<ReturnType<RelayClient["executeDepositWalletBatch"]>>;
+  try {
+    response = await client.executeDepositWalletBatch(calls, depositWallet, deadline);
+  } catch (err) {
+    if (!signed || isRelayerRefusal(err)) throw err;
+    return {
+      wait: async () => {
+        throw err;
+      },
+    };
+  }
+  return {
+    wait: async () => {
+      const confirmed = await response.wait();
+      if (!confirmed) {
+        throw new Error(
+          `${description}: relayer batch did not confirm (tx ${response.transactionID}). ` +
+            `Re-run action:"setup" to check state and retry.`,
+        );
+      }
+      return { transactionHash: confirmed.transactionHash };
+    },
+  };
+}
+
 /**
  * Execute a signed WALLET batch from the deposit wallet (approvals, redeem…).
  * The SDK fetches the nonce, EIP-712-signs the Batch with the local key, and
@@ -156,16 +216,6 @@ export async function sendWalletBatch(
   depositWallet: string,
   description: string,
 ): Promise<{ transactionHash?: string }> {
-  const deadline = String(Math.floor(Date.now() / 1000) + 300);
-  const response = await (
-    await getRelayClient()
-  ).executeDepositWalletBatch(calls, depositWallet, deadline);
-  const confirmed = await response.wait();
-  if (!confirmed) {
-    throw new Error(
-      `${description}: relayer batch did not confirm (tx ${response.transactionID}). ` +
-        `Re-run action:"setup" to check state and retry.`,
-    );
-  }
-  return { transactionHash: confirmed.transactionHash };
+  const submitted = await submitWalletBatch(calls, depositWallet, description);
+  return submitted.wait();
 }

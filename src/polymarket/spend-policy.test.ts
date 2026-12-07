@@ -16,6 +16,9 @@ const h = vi.hoisted(() => ({
   ATTACKER: "0xdeaddeaddeaddeaddeaddeaddeaddeaddeaddead",
   sendTransaction: vi.fn(async () => "0xpolygon-tx"),
   sendWalletBatch: vi.fn(async () => ({ transactionHash: "0xrelayer-tx" })),
+  submitWalletBatch: vi.fn(async () => ({
+    wait: async () => ({ transactionHash: "0xrelayer-tx" }),
+  })),
   createPaymentPayload: vi.fn(async () => "0xsigned-authorization"),
   feePost: vi.fn(async () => ({ success: true, deposit: { txHash: "0xdeposit" } })),
   axiosPost: vi.fn(async () => ({
@@ -68,7 +71,10 @@ vi.mock("./setup.js", () => ({
   }),
   getPusdBalance: async () => 5,
 }));
-vi.mock("./relayer.js", () => ({ sendWalletBatch: h.sendWalletBatch }));
+vi.mock("./relayer.js", () => ({
+  sendWalletBatch: h.sendWalletBatch,
+  submitWalletBatch: h.submitWalletBatch,
+}));
 vi.mock("viem", async (importOriginal) => ({
   ...(await importOriginal<typeof import("viem")>()),
   createWalletClient: () => ({ sendTransaction: h.sendTransaction }),
@@ -227,7 +233,7 @@ describe("withdrawFunds consults spend policy before signing the transfer", () =
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/blocked by policy/i);
     expect(h.sendTransaction).not.toHaveBeenCalled();
-    expect(h.sendWalletBatch).not.toHaveBeenCalled();
+    expect(h.submitWalletBatch).not.toHaveBeenCalled();
   });
 
   it("signs to the default agent wallet and hands policy the destination leg", async () => {

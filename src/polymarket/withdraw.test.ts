@@ -1,4 +1,35 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  AGENT: "0x1111111111111111111111111111111111111111",
+  VAULT: "0x2222222222222222222222222222222222222222",
+  BRIDGE: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  executeDepositWalletBatch: vi.fn(),
+}));
+
+vi.mock("@polymarket/builder-relayer-client", () => ({
+  RelayClient: class {
+    executeDepositWalletBatch = h.executeDepositWalletBatch;
+  },
+}));
+vi.mock("@polymarket/builder-signing-sdk", () => ({ BuilderConfig: class {} }));
+vi.mock("axios", () => ({
+  default: { post: async () => ({ data: { address: { evm: h.BRIDGE } } }) },
+}));
+vi.mock("./client.js", () => ({ getPolymarketAccount: () => ({ address: h.AGENT }) }));
+vi.mock("./creds.js", () => ({
+  loadBuilderCreds: () => ({ key: "k", secret: "s", passphrase: "p" }),
+}));
+vi.mock("./positions.js", () => ({ getFundsAddress: () => h.VAULT }));
+vi.mock("./setup.js", () => ({
+  getPublicClient: () => ({ readContract: async () => 5_000_000n }), // $5 pUSD
+}));
+vi.mock("./constants.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./constants.js")>()),
+  getSigType: () => 3,
+}));
+
+import { InMemorySpendControlStorage, SpendControl } from "../spend-control.js";
 import { withdrawFunds } from "./withdraw.js";
 
 describe("withdraw gating (input validation, no network)", () => {
@@ -16,5 +47,22 @@ describe("withdraw gating (input validation, no network)", () => {
     const r = await withdrawFunds({ amount_usd: 0 });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/amount_usd must be a positive dollar amount/i);
+  });
+});
+
+describe("withdraw spend accounting on the relayer path", () => {
+  it("keeps a submitted withdrawal counted when its confirmation times out", async () => {
+    const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
+    control.setLimit("daily", 5);
+    h.executeDepositWalletBatch.mockResolvedValueOnce({
+      transactionID: "relayer-1",
+      wait: async () => undefined,
+    });
+
+    const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
+
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/did not confirm/i);
+    expect(control.getSpending("daily")).toBe(3);
   });
 });
