@@ -16,18 +16,31 @@ export type AiaxManifest = {
   product: { name: string; one_line_purpose: string; domain: string };
   entry_points: AiaxEntryPoint[];
   pricing_summary: string;
+  /** schema-required; empty when the router publishes no trust signal */
+  trust_signals: Record<string, unknown>;
+  /** schema-required; null: ClawRouter is REST only */
+  mcp_endpoint: string | null;
   updated_at: string;
 };
+/** one compact row per model: [id, input USD per 1M tokens, output USD per 1M tokens, context, max output, flags,
+ *  flat USD per call or null when the model is priced per token] */
+export type AiaxRow = [string, number, number, number, number, string, number | null];
 export type AiaxSection = {
   aiax_version: string;
   section_id: string;
   purpose: string;
   inputs: string;
   outputs: string;
-  /** one compact row per model: [id, input USD per 1M tokens, output USD per 1M tokens, context, max output, flags] */
-  columns?: string[];
-  rows?: Array<[string, number, number, number, number, string]>;
-  facts?: string[];
+  pricing: {
+    model: "per_call" | "per_token" | "free";
+    amount: string;
+    currency: string;
+    rail: string;
+  } | null;
+  examples: Array<{ description: string; request: unknown; response: unknown }>;
+  pact_mandate_template: string | null;
+  /** the compact payload lives under extensions (the schema forbids extra top level fields) */
+  extensions: { clawrouter: { columns?: string[]; rows?: AiaxRow[]; facts?: string[] } };
 };
 
 const ROUTING_PROFILES = new Set(["auto", "eco", "premium", "free"]);
@@ -43,8 +56,16 @@ function flags(m: BlockRunModel): string {
     .join("");
 }
 
-function row(m: BlockRunModel): [string, number, number, number, number, string] {
-  return [m.id, m.inputPrice, m.outputPrice, m.contextWindow, m.maxOutput, flags(m)];
+function row(m: BlockRunModel): AiaxRow {
+  return [
+    m.id,
+    m.inputPrice,
+    m.outputPrice,
+    m.contextWindow,
+    m.maxOutput,
+    flags(m),
+    m.flatPrice ?? null,
+  ];
 }
 
 const COLUMNS = [
@@ -54,38 +75,75 @@ const COLUMNS = [
   "context",
   "max_out",
   "flags (r reasoning, v vision, t tools, a agentic)",
+  "flat_usd_per_call (null: priced per token)",
 ];
+
+/** One example call; the same OpenAI-compatible request for every section, with a model from that section. */
+function example(model: string): AiaxSection["examples"] {
+  return [
+    {
+      description: "A chat completion with a model from this section.",
+      request: {
+        method: "POST",
+        path: "/v1/chat/completions",
+        body: { model, messages: [{ role: "user", content: "Hello" }] },
+      },
+      response: {
+        object: "chat.completion",
+        model,
+        choices: [{ message: { role: "assistant", content: "..." } }],
+      },
+    },
+  ];
+}
 
 /** The sections, each answering one question an agent asks before a call. Deprecated models are left out. */
 export function buildAiaxSections(models: BlockRunModel[]): AiaxSection[] {
   const live = models.filter((m) => !m.deprecated);
   const named = live.filter((m) => !ROUTING_PROFILES.has(m.id));
-  const base = { aiax_version: AIAX_VERSION, inputs: "none: read this document" };
+  const base = {
+    aiax_version: AIAX_VERSION,
+    inputs: "none: read this document",
+    pricing: null,
+    pact_mandate_template: null,
+  };
   const table = (
     section_id: string,
     purpose: string,
     pick: (m: BlockRunModel) => boolean,
-  ): AiaxSection => ({
-    ...base,
-    section_id,
-    purpose,
-    outputs: "rows, one per model, in the order of columns",
-    columns: COLUMNS,
-    rows: named.filter(pick).map(row),
-  });
+    pricing: AiaxSection["pricing"] = null,
+  ): AiaxSection => {
+    const rows = named.filter(pick).map(row);
+    return {
+      ...base,
+      section_id,
+      purpose,
+      outputs:
+        "extensions.clawrouter.rows, one per model, in the order of extensions.clawrouter.columns",
+      pricing,
+      examples: example(rows[0]?.[0] ?? "auto"),
+      extensions: { clawrouter: { columns: COLUMNS, rows } },
+    };
+  };
   return [
     {
       ...base,
       section_id: "routing",
       purpose: "Which model name to send when you do not want to pick one yourself.",
-      outputs: "facts",
-      facts: live.filter((m) => ROUTING_PROFILES.has(m.id)).map((m) => `${m.id}: ${m.name}`),
+      outputs: "extensions.clawrouter.facts",
+      examples: example("auto"),
+      extensions: {
+        clawrouter: {
+          facts: live.filter((m) => ROUTING_PROFILES.has(m.id)).map((m) => `${m.id}: ${m.name}`),
+        },
+      },
     },
     table(
       "models_free",
       "Models that cost nothing per call.",
       (m) =>
         m.id.startsWith("free/") || (m.inputPrice === 0 && m.outputPrice === 0 && !m.flatPrice),
+      { model: "free", amount: "0", currency: "USDC", rail: "x402" },
     ),
     table(
       "models_tools",
@@ -104,7 +162,7 @@ export function buildAiaxManifest(sections: AiaxSection[], updatedAt: string): A
     product: {
       name: "ClawRouter",
       one_line_purpose:
-        "One OpenAI-compatible endpoint for every model, paid per call in USDC over x402.",
+        "One OpenAI-compatible endpoint for every model, paid per call: with an API key from account credit (no x402), or from a wallet in USDC over x402.",
       domain: "llm-routing",
     },
     entry_points: sections.map((s) => ({
@@ -114,19 +172,25 @@ export function buildAiaxManifest(sections: AiaxSection[], updatedAt: string): A
       est_tokens: estTokens(s),
     })),
     pricing_summary:
-      "Per call, from the token prices in each row (USD per 1M tokens); free/ models cost nothing.",
+      "Per call, from the token prices in each row (USD per 1M tokens); a model with flat_usd_per_call is a fixed charge per call, not a token rate; free/ models cost nothing.",
+    trust_signals: {},
+    mcp_endpoint: null,
     updated_at: updatedAt,
   };
 }
 
-/** Answer a GET for `/aiax/manifest.json` or `/aiax/sections/<id>.json`; null for any other path. */
+/** The Tier 0 manifest path of AIAX v0.1, and the earlier path kept as an alias. */
+export const AIAX_MANIFEST_PATHS = new Set(["/.well-known/aiax.json", "/aiax/manifest.json"]);
+
+/** Answer a GET for the manifest (`/.well-known/aiax.json` or `/aiax/manifest.json`) or `/aiax/sections/<id>.json`;
+ *  null for any other path. */
 export function aiaxResponse(
   path: string,
   models: BlockRunModel[],
   updatedAt: string,
 ): unknown | null {
   const sections = buildAiaxSections(models);
-  if (path === "/aiax/manifest.json") return buildAiaxManifest(sections, updatedAt);
+  if (AIAX_MANIFEST_PATHS.has(path)) return buildAiaxManifest(sections, updatedAt);
   const m = /^\/aiax\/sections\/([a-z_]+)\.json$/.exec(path);
   if (!m) return null;
   return sections.find((s) => s.section_id === m[1]) ?? null;

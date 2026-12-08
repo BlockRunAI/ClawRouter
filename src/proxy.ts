@@ -4049,7 +4049,10 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
       }
 
       // --- AIAX: a small manifest, then one section, from the same catalog as /v1/models ---
-      if (req.url?.startsWith("/aiax/") && req.method === "GET") {
+      if (
+        (req.url?.startsWith("/aiax/") || req.url?.split("?")[0] === "/.well-known/aiax.json") &&
+        req.method === "GET"
+      ) {
         const body = aiaxResponse(
           new URL(req.url, "http://localhost").pathname,
           catalog.current().models,
@@ -4057,7 +4060,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
         );
         res.writeHead(body ? 200 : 404, { "Content-Type": "application/json" });
         res.end(
-          JSON.stringify(body ?? { error: "unknown AIAX path; start at /aiax/manifest.json" }),
+          JSON.stringify(body ?? { error: "unknown AIAX path; start at /.well-known/aiax.json" }),
         );
         return;
       }
