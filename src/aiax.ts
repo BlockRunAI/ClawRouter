@@ -6,7 +6,8 @@
  * then only the section it needs. Built from the same catalog `/v1/models` serves, so the two never disagree.
  * Pure: no network, no wallet, no clock (the caller passes `updatedAt`).
  */
-import type { BlockRunModel } from "./models.js";
+import { MODEL_ALIASES, type BlockRunModel } from "./models.js";
+import { withPlatformFee } from "./platform-fee.js";
 
 export const AIAX_VERSION = "0.1";
 
@@ -56,11 +57,16 @@ function flags(m: BlockRunModel): string {
     .join("");
 }
 
+/** A token rate as the gateway charges it: the platform fee applied (PF-8), rounded to drop float noise. */
+function charged(rate: number, m: BlockRunModel): number {
+  return Math.round(withPlatformFee(rate, m.platformFeePercent) * 1e6) / 1e6;
+}
+
 function row(m: BlockRunModel): AiaxRow {
   return [
     m.id,
-    m.inputPrice,
-    m.outputPrice,
+    charged(m.inputPrice, m),
+    charged(m.outputPrice, m),
     m.contextWindow,
     m.maxOutput,
     flags(m),
@@ -70,8 +76,8 @@ function row(m: BlockRunModel): AiaxRow {
 
 const COLUMNS = [
   "id",
-  "in_usd_per_1m",
-  "out_usd_per_1m",
+  "in_usd_per_1m (platform fee included)",
+  "out_usd_per_1m (platform fee included)",
   "context",
   "max_out",
   "flags (r reasoning, v vision, t tools, a agentic)",
@@ -100,7 +106,10 @@ function example(model: string): AiaxSection["examples"] {
 /** The sections, each answering one question an agent asks before a call. Deprecated models are left out. */
 export function buildAiaxSections(models: BlockRunModel[]): AiaxSection[] {
   const live = models.filter((m) => !m.deprecated);
-  const named = live.filter((m) => !ROUTING_PROFILES.has(m.id));
+  // an id that MODEL_ALIASES redirects is served by its target: list the target only, as /v1/models does
+  const named = live.filter(
+    (m) => !ROUTING_PROFILES.has(m.id) && !Object.hasOwn(MODEL_ALIASES, m.id),
+  );
   const base = {
     aiax_version: AIAX_VERSION,
     inputs: "none: read this document",
@@ -172,7 +181,7 @@ export function buildAiaxManifest(sections: AiaxSection[], updatedAt: string): A
       est_tokens: estTokens(s),
     })),
     pricing_summary:
-      "Per call, from the token prices in each row (USD per 1M tokens); a model with flat_usd_per_call is a fixed charge per call, not a token rate; free/ models cost nothing.",
+      "Per call, from the token prices in each row (USD per 1M tokens, the gateway's platform fee already included); a model with flat_usd_per_call is a fixed charge per call, not a token rate, and pays no platform fee; free/ models cost nothing.",
     trust_signals: {},
     mcp_endpoint: null,
     updated_at: updatedAt,

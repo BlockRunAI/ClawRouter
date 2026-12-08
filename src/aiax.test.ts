@@ -86,6 +86,26 @@ describe("aiax", () => {
     expect(buildAiaxManifest([], "t").pricing_summary).toMatch(/fixed charge per call/);
   });
 
+  it("shows token rates with the platform fee the gateway charges, and flat prices without it", () => {
+    const rows = buildAiaxSections([
+      m({ id: "a/fee", platformFeePercent: 5 }),
+      m({ id: "a/flatfee", flatPrice: 0.002, platformFeePercent: 5 }),
+    ]).find((s) => s.section_id === "models_all")!.extensions.clawrouter.rows!;
+    expect(rows.find((r) => r[0] === "a/fee")!.slice(1, 3)).toEqual([1.05, 2.1]);
+    expect(rows.find((r) => r[0] === "a/flatfee")![6]).toBe(0.002);
+    expect(buildAiaxManifest([], "t").pricing_summary).toMatch(/platform fee already included/);
+  });
+
+  it("leaves out an id that MODEL_ALIASES redirects, and keeps its target", () => {
+    const ids = buildAiaxSections([
+      m({ id: "google/gemini-3-pro-preview" }),
+      m({ id: "google/gemini-3.1-pro" }),
+    ])
+      .find((s) => s.section_id === "models_all")!
+      .extensions.clawrouter.rows!.map((r) => r[0]);
+    expect(ids).toEqual(["google/gemini-3.1-pro"]);
+  });
+
   it("every section and the manifest carry the fields the AIAX v0.1 schemas require, and nothing else", () => {
     const SECTION = [
       "aiax_version",
