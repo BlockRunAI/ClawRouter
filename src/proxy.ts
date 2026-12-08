@@ -7345,7 +7345,7 @@ async function proxyRequest(
   // Paid, but no answer was kept: an identical retry must not pay again.
   const inDoubtBody = JSON.stringify({
     error: {
-      message: "payment sent, but its answer was lost",
+      message: "payment sent, but its answer is not available",
       type: "payment_in_doubt",
       code: "payment_in_doubt",
     },
@@ -7357,6 +7357,10 @@ async function proxyRequest(
       body: Buffer.from(inDoubtBody),
       completedAt: Date.now(),
     });
+  // An answer too large to cache cannot be replayed to an identical retry
+  const holdUncachedPaidRetry = () => {
+    if (mayHavePaid() && !deduplicator.getCached(dedupKey)) holdRetryInDoubt();
+  };
   res.on("close", () => {
     if (heartbeatInterval) {
       clearInterval(heartbeatInterval);
@@ -8316,6 +8320,7 @@ async function proxyRequest(
           completedAt: Date.now(),
         });
       }
+      holdUncachedPaidRetry();
 
       // Log failed request so users can see it in `clawrouter logs`
       // cost = actual x402 payment if any was made, otherwise 0
@@ -8911,8 +8916,7 @@ async function proxyRequest(
       balanceMonitor.deductEstimated(estimatedCostMicros);
     }
 
-    // An answer too large to cache never reached the client that left
-    if (finishForRetry && !deduplicator.getCached(dedupKey)) holdRetryInDoubt();
+    holdUncachedPaidRetry();
 
     // Mark request as completed (for client disconnect cleanup)
     completed = true;

@@ -31,7 +31,7 @@ const challenge = Buffer.from(
 
 let upstream: Server;
 let proxy: ProxyHandle;
-let paidMode: "drop" | "502" | "cut" = "drop";
+let paidMode: "drop" | "502" | "cut" | "large200" | "large502" = "drop";
 let paidHits = 0;
 
 beforeAll(async () => {
@@ -53,6 +53,19 @@ beforeAll(async () => {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.write('{"id":');
         setTimeout(() => req.socket.destroy(), 50);
+        return;
+      }
+      if (paidMode === "large200" || paidMode === "large502") {
+        // Over the 1 MiB that the dedup cache keeps.
+        const text = " word".repeat(250_000);
+        res.writeHead(paidMode === "large200" ? 200 : 502, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify(
+            paidMode === "large200"
+              ? { choices: [{ message: { content: text }, finish_reason: "stop" }] }
+              : { error: { message: text } },
+          ),
+        );
         return;
       }
       res.writeHead(502, { "Content-Type": "application/json" });
@@ -111,6 +124,24 @@ describe("an exact payment in doubt is not paid again", () => {
       const content = `cut off answer, stream ${stream}`;
       const first = await ask("openai/gpt-4o", content, stream);
       expect(await first.text()).toContain("payment_in_doubt");
+      const retry = await ask("openai/gpt-4o", content, stream);
+      expect(await retry.text()).toContain("payment_in_doubt");
+      expect(paidHits).toBe(1);
+    },
+  );
+
+  it.each([
+    ["large200", false],
+    ["large200", true],
+    ["large502", false],
+    ["large502", true],
+  ] as const)(
+    "does not pay an identical retry after an answer too large to cache (%s, stream: %s)",
+    async (mode, stream) => {
+      paidMode = mode;
+      const content = `${mode} answer, stream ${stream}`;
+      const first = await ask("openai/gpt-4o", content, stream);
+      expect(await first.text()).toContain("word");
       const retry = await ask("openai/gpt-4o", content, stream);
       expect(await retry.text()).toContain("payment_in_doubt");
       expect(paidHits).toBe(1);
