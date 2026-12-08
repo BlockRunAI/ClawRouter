@@ -31,7 +31,7 @@ const challenge = Buffer.from(
 
 let upstream: Server;
 let proxy: ProxyHandle;
-let paidMode: "drop" | "502" = "drop";
+let paidMode: "drop" | "502" | "cut" = "drop";
 let paidHits = 0;
 
 beforeAll(async () => {
@@ -47,6 +47,12 @@ beforeAll(async () => {
       paidHits++;
       if (paidMode === "drop") {
         req.socket.destroy();
+        return;
+      }
+      if (paidMode === "cut") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.write('{"id":');
+        setTimeout(() => req.socket.destroy(), 50);
         return;
       }
       res.writeHead(502, { "Content-Type": "application/json" });
@@ -76,15 +82,15 @@ beforeEach(() => {
 });
 
 let seq = 0;
-function ask(model: string): Promise<Response> {
+function ask(model: string, content = `lost answer ${seq++}`, stream = false): Promise<Response> {
   return fetch(`${proxy.baseUrl}/v1/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       model,
       max_tokens: 50,
-      stream: false,
-      messages: [{ role: "user", content: `lost answer ${seq++}` }],
+      stream,
+      messages: [{ role: "user", content }],
     }),
   });
 }
@@ -97,6 +103,19 @@ describe("an exact payment in doubt is not paid again", () => {
     expect(await res.text()).toContain("payment_in_doubt");
     expect(paidHits).toBe(1);
   });
+
+  it.each([false, true])(
+    "does not pay an identical retry after the body is cut off (stream: %s)",
+    async (stream) => {
+      paidMode = "cut";
+      const content = `cut off answer, stream ${stream}`;
+      const first = await ask("openai/gpt-4o", content, stream);
+      expect(await first.text()).toContain("payment_in_doubt");
+      const retry = await ask("openai/gpt-4o", content, stream);
+      expect(await retry.text()).toContain("payment_in_doubt");
+      expect(paidHits).toBe(1);
+    },
+  );
 
   it("does not retry an explicit model after a 5xx", async () => {
     paidMode = "502";

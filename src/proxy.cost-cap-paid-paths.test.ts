@@ -250,6 +250,13 @@ describe("maxCostPerRun of 0", () => {
     expect(billed).toEqual([]);
   });
 
+  it("lets the key rail poll a voice call, but not place one", async () => {
+    const p = await proxy("key", 0);
+    await expectRefused(await post(p, "/v1/voice/call", { to: "+14155550100", task: "hi" }));
+    const res = await fetch(`${p.baseUrl}/v1/voice/call/call_abc123`);
+    expect(res.status).toBe(200);
+  });
+
   it("refuses a model with no local price in strict mode on the key rail", async () => {
     const p = await proxy("key", 0, "strict");
     const res = await post(p, "/v1/chat/completions", {

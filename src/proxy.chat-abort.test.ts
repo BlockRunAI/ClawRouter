@@ -119,6 +119,7 @@ describe("chat completions retry after the client left a paid call", () => {
   let proxy: ProxyHandle;
   let paidHits = 0;
   let releaseFirst: () => void = () => {};
+  let padding = "";
 
   const challenge = Buffer.from(
     JSON.stringify({
@@ -157,7 +158,7 @@ describe("chat completions retry after the client left a paid call", () => {
               choices: [
                 {
                   index: 0,
-                  message: { role: "assistant", content: `answer ${hit}` },
+                  message: { role: "assistant", content: `answer ${hit}${padding}` },
                   finish_reason: "stop",
                 },
               ],
@@ -188,22 +189,24 @@ describe("chat completions retry after the client left a paid call", () => {
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
   });
 
-  it("answers an identical retry without paying again", async () => {
-    const send = (signal?: AbortSignal) =>
-      fetch(`${proxy.baseUrl}/v1/chat/completions`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          model: "openai/gpt-4o",
-          max_tokens: 50,
-          messages: [{ role: "user", content: "paid disconnect probe" }],
-          stream: false,
-        }),
-        signal,
-      });
+  const send = (content: string, signal?: AbortSignal) =>
+    fetch(`${proxy.baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "openai/gpt-4o",
+        max_tokens: 50,
+        messages: [{ role: "user", content }],
+        stream: false,
+      }),
+      signal,
+    });
 
+  /** Pay for a call, leave before its answer, then let the gateway answer. */
+  const leavePaidCall = async (content: string) => {
+    paidHits = 0;
     const client = new AbortController();
-    const first = send(client.signal).catch(() => undefined);
+    const first = send(content, client.signal).catch(() => undefined);
     const deadline = Date.now() + 5_000;
     while (paidHits === 0 && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 10));
@@ -214,11 +217,27 @@ describe("chat completions retry after the client left a paid call", () => {
     // Let the proxy observe the disconnect before the gateway answers.
     await new Promise((r) => setTimeout(r, 200));
     releaseFirst();
+  };
 
-    const retry = await send();
+  it("answers an identical retry without paying again", async () => {
+    await leavePaidCall("paid disconnect probe");
+
+    const retry = await send("paid disconnect probe");
     expect(retry.status).toBe(200);
     const body = (await retry.json()) as { choices: Array<{ message: { content: string } }> };
     expect(body.choices[0].message.content).toBe("answer 1");
+    expect(paidHits).toBe(1);
+  }, 10_000);
+
+  it("does not pay again when the answer is too large to cache", async () => {
+    padding = " word".repeat(250_000);
+    await leavePaidCall("large paid disconnect probe");
+    // Let the first call finish, so the retry cannot join it in flight.
+    await new Promise((r) => setTimeout(r, 1_000));
+
+    const retry = await send("large paid disconnect probe");
+    expect(retry.status).toBe(502);
+    expect(await retry.text()).toContain("payment_in_doubt");
     expect(paidHits).toBe(1);
   }, 10_000);
 });

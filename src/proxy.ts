@@ -2875,9 +2875,9 @@ function capMessagesRequest(
   };
 }
 
-/** Reads that cannot bill: catalogs, health, and the account's own usage and balance. */
+/** Reads that cannot bill: catalogs, health, the account's own usage and balance, voice call status. */
 const ZERO_CAP_FREE_READ =
-  /^\/v1\/(?:models|usage|balance|audio\/models|audio\/voices|images\/models|video\/models|health\/[^/]+)$/;
+  /^\/v1\/(?:models|usage|balance|audio\/models|audio\/voices|images\/models|video\/models|health\/[^/]+|voice\/call\/[\w-]+)$/;
 
 /** True for a key-rail call that cannot bill: a free model on the chat routes, or a listed read. */
 function isUnbillableCall(
@@ -7342,6 +7342,21 @@ async function proxyRequest(
   // without its client so an identical retry gets the answer instead of paying.
   let finishForRetry = false;
   const mayHavePaid = () => (requestStore?.signedPayments ?? 0) > 0;
+  // Paid, but no answer was kept: an identical retry must not pay again.
+  const inDoubtBody = JSON.stringify({
+    error: {
+      message: "payment sent, but its answer was lost",
+      type: "payment_in_doubt",
+      code: "payment_in_doubt",
+    },
+  });
+  const holdRetryInDoubt = () =>
+    deduplicator.complete(dedupKey, {
+      status: 502,
+      headers: { "content-type": "application/json" },
+      body: Buffer.from(inDoubtBody),
+      completedAt: Date.now(),
+    });
   res.on("close", () => {
     if (heartbeatInterval) {
       clearInterval(heartbeatInterval);
@@ -8896,6 +8911,9 @@ async function proxyRequest(
       balanceMonitor.deductEstimated(estimatedCostMicros);
     }
 
+    // An answer too large to cache never reached the client that left
+    if (finishForRetry && !deduplicator.getCached(dedupKey)) holdRetryInDoubt();
+
     // Mark request as completed (for client disconnect cleanup)
     completed = true;
   } catch (err) {
@@ -8909,22 +8927,16 @@ async function proxyRequest(
       heartbeatInterval = undefined;
     }
 
-    if (finishForRetry && !deduplicator.getCached(dedupKey)) {
-      // Paid, but the answer was lost: an identical retry must not pay again
-      deduplicator.complete(dedupKey, {
-        status: 502,
-        headers: { "content-type": "application/json" },
-        body: Buffer.from(
-          JSON.stringify({
-            error: {
-              message: "payment outcome unknown",
-              type: "payment_in_doubt",
-              code: "payment_in_doubt",
-            },
-          }),
-        ),
-        completedAt: Date.now(),
-      });
+    if (mayHavePaid() && !deduplicator.getCached(dedupKey)) {
+      holdRetryInDoubt();
+      if (canWrite(res)) {
+        if (res.headersSent) {
+          res.end(`data: ${inDoubtBody}\n\ndata: [DONE]\n\n`);
+        } else {
+          res.writeHead(502, { "Content-Type": "application/json" });
+          res.end(inDoubtBody);
+        }
+      }
     } else {
       // Remove in-flight entry so retries aren't blocked
       deduplicator.removeInflight(dedupKey);

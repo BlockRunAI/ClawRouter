@@ -5,10 +5,14 @@ const h = vi.hoisted(() => ({
   VAULT: "0x2222222222222222222222222222222222222222",
   BRIDGE: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   executeDepositWalletBatch: vi.fn(),
+  signer: undefined as { signTypedData: (data: unknown) => Promise<string> } | undefined,
 }));
 
 vi.mock("@polymarket/builder-relayer-client", () => ({
   RelayClient: class {
+    constructor(_url: string, _chainId: number, wallet: { account: typeof h.signer }) {
+      h.signer = wallet.account;
+    }
     executeDepositWalletBatch = h.executeDepositWalletBatch;
   },
 }));
@@ -16,7 +20,9 @@ vi.mock("@polymarket/builder-signing-sdk", () => ({ BuilderConfig: class {} }));
 vi.mock("axios", () => ({
   default: { post: async () => ({ data: { address: { evm: h.BRIDGE } } }) },
 }));
-vi.mock("./client.js", () => ({ getPolymarketAccount: () => ({ address: h.AGENT }) }));
+vi.mock("./client.js", () => ({
+  getPolymarketAccount: () => ({ address: h.AGENT, signTypedData: async () => "0xsigned" }),
+}));
 vi.mock("./creds.js", () => ({
   loadBuilderCreds: () => ({ key: "k", secret: "s", passphrase: "p" }),
 }));
@@ -64,5 +70,24 @@ describe("withdraw spend accounting on the relayer path", () => {
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/did not confirm/i);
     expect(control.getSpending("daily")).toBe(3);
+  });
+
+  it.each([
+    ["keeps", "the submit reply is lost", true, '{"error":"connection error"}', 3],
+    ["releases", "the relayer refuses it", true, '{"error":"request error","status":400}', 0],
+    ["releases", "it fails before signing", false, '{"error":"connection error"}', 0],
+  ])("%s a withdrawal's spend when %s", async (_verb, _when, sign, message, spent) => {
+    const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
+    control.setLimit("daily", 5);
+    h.executeDepositWalletBatch.mockImplementationOnce(async () => {
+      if (sign) await h.signer!.signTypedData({});
+      throw new Error(message);
+    });
+
+    const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
+
+    expect(r.isError).toBe(true);
+    expect(h.executeDepositWalletBatch).toHaveBeenCalled();
+    expect(control.getSpending("daily")).toBe(spent);
   });
 });
