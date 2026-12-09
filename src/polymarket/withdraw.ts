@@ -29,7 +29,7 @@ import { getPolymarketAccount } from "./client.js";
 import type { ToolResult } from "./orders.js";
 import { mapClobError } from "./orders.js";
 import { getFundsAddress } from "./positions.js";
-import { sendWalletBatch } from "./relayer.js";
+import { submitWalletBatch, type SubmittedWalletBatch } from "./relayer.js";
 import { getPublicClient } from "./setup.js";
 import { signUnderSpendPolicy, type PolymarketSpendDeps } from "./spend-policy.js";
 import { usdToBaseUnits } from "./units.js";
@@ -155,7 +155,7 @@ export async function withdrawFunds(
       args: [bridgeEvm, amountRaw],
     });
     const eoa = getSigType() !== 3;
-    const txHash = await signUnderSpendPolicy(
+    const submitted = await signUnderSpendPolicy(
       deps,
       {
         payTo: recipient,
@@ -164,14 +164,14 @@ export async function withdrawFunds(
         amount: amountRaw.toString(),
       },
       "polymarket withdraw",
-      async () => {
+      async (): Promise<SubmittedWalletBatch> => {
         if (!eoa) {
-          const res = await sendWalletBatch(
+          return submitWalletBatch(
             [{ target: PUSD_COLLATERAL, value: "0", data }],
             owner,
             "Withdraw",
+            "", // the advice for an unconfirmed withdrawal is given below
           );
-          return res.transactionHash;
         }
         const account = getPolymarketAccount();
         const wallet = createWalletClient({
@@ -179,17 +179,36 @@ export async function withdrawFunds(
           chain: polygon,
           transport: http(POLYGON_RPC_URLS[0]),
         });
-        return wallet.sendTransaction({
+        const hash = await wallet.sendTransaction({
           to: PUSD_COLLATERAL as Hex,
           data,
           chain: polygon,
           account,
         });
+        return {
+          wait: async () => {
+            await getPublicClient().waitForTransactionReceipt({ hash });
+            return { transactionHash: hash };
+          },
+        };
       },
     );
-    // Signed = spend; the receipt wait sits outside so a slow confirmation
-    // cannot release a reservation for a transfer that was already broadcast.
-    if (eoa) await getPublicClient().waitForTransactionReceipt({ hash: txHash as Hex });
+    // Handed over = spend, on both paths: the confirmation wait sits outside so
+    // a slow or failed one cannot release the reservation for a transfer that
+    // was already broadcast, or that the relayer already holds signed.
+    let txHash: string | undefined;
+    try {
+      ({ transactionHash: txHash } = await submitted.wait());
+    } catch (err) {
+      return {
+        text: [
+          (await mapClobError(err)).trim(),
+          `The signed transfer had already been submitted, so it is counted against any spend limits you have set, whether or not it went through.`,
+          `Do not retry blindly: check GET ${BRIDGE_API_HOST}/status/${owner} and the wallet's pUSD balance first.`,
+        ].join("\n"),
+        isError: true,
+      };
+    }
 
     return {
       text: [

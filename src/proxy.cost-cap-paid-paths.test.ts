@@ -54,7 +54,8 @@ beforeAll(async () => {
       }
       const isCatalog = url.startsWith("/v1/models");
       const isFree = model === FREE_UPSTREAM || model?.startsWith("nvidia/") === true;
-      const isAccountRead = req.method === "GET" && url.startsWith("/v1/usage");
+      const isAccountRead =
+        req.method === "GET" && /^\/v1\/(?:usage|voice\/call\/[\w-]+)$/.test(url);
       const signed = Boolean(req.headers["payment-signature"] || req.headers["x-payment"]);
       const withKey = Boolean(req.headers.authorization);
 
@@ -250,6 +251,27 @@ describe("maxCostPerRun of 0", () => {
     expect(billed).toEqual([]);
   });
 
+  it("refuses a name the gateway bills, even where it is a local alias for a free model", async () => {
+    // /v1/messages forwards its body as sent, so the gateway resolves the name
+    // itself. `deepseek-v4-pro` is a free shorthand here and a paid model there.
+    const p = await proxy("key", 0);
+    await expectRefused(
+      await post(p, "/v1/messages", {
+        model: "deepseek-v4-pro",
+        max_tokens: 10,
+        messages: user("hi"),
+      }),
+    );
+  });
+
+  it("lets the key rail check on a voice call, but not place one", async () => {
+    const p = await proxy("key", 0);
+    await expectRefused(await post(p, "/v1/voice/call", { to: "+14155550100", task: "hi" }));
+    const res = await fetch(`${p.baseUrl}/v1/voice/call/call_abc123`);
+    expect(res.status).toBe(200);
+    expect(billed).toEqual([]);
+  });
+
   it("refuses a model with no local price in strict mode on the key rail", async () => {
     const p = await proxy("key", 0, "strict");
     const res = await post(p, "/v1/chat/completions", {
@@ -294,6 +316,35 @@ describe("a positive maxCostPerRun", () => {
     const res = await send("acme/not-in-catalog");
     expect(res.status).toBe(429);
     expect(billed).toHaveLength(1);
+  });
+
+  it.each(["strict", "graceful"] as const)(
+    "prices a /v1/messages name as the gateway resolves it, not as the local alias does (%s)",
+    async (mode) => {
+      // `deepseek-v4-pro` is shorthand for a free model here. The gateway finds the
+      // paid deepseek/deepseek-v4-pro by its bare name, and 60k output tokens of
+      // that cost far more than a cent.
+      const p = await proxy("key", 0.01, mode);
+      const res = await post(p, "/v1/messages", {
+        model: "deepseek-v4-pro",
+        max_tokens: 60_000,
+        messages: user("hi"),
+      });
+      expect(res.status).toBe(429);
+      expect(billed).toEqual([]);
+    },
+  );
+
+  it("still prices a shorthand no catalog id ends with through the local alias", async () => {
+    // Nothing ends in "/sonnet", so the alias is all there is to go on.
+    const p = await proxy("key", 0.01, "strict");
+    const res = await post(p, "/v1/messages", {
+      model: "sonnet",
+      max_tokens: 60_000,
+      messages: user("hi"),
+    });
+    expect(res.status).toBe(429);
+    expect(billed).toEqual([]);
   });
 
   it("leaves routes outside chat and /v1/messages uncapped, as documented", async () => {

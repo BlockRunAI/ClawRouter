@@ -1268,7 +1268,10 @@ function coveredByCountedTerms(selected: QuotedRequirements, counted: CountedTer
  * Reservations are keyed on the `selectedRequirements` object, which
  * `@x402/core` passes by reference to the before / after / failure hooks of
  * the same `createPaymentPayload` call, so concurrent payments never settle
- * each other's reservation.
+ * each other's reservation. That holds only while every call signs its own
+ * terms object: `selectedRequirements` is an element of the `accepts` array
+ * the caller passed in, so a caller that reuses one `PaymentRequired` across
+ * calls (the pre-auth cache) must hand each call a copy.
  *
  * `options.jobScope` returns the request's `JobPollScope`. It exists for the
  * status polls of an async media job, which are NOT new charges: each pending
@@ -1414,15 +1417,28 @@ function settledChargeUsd(response: Response): number | undefined {
  *   - a failed call records nothing. The wallet rail is conservative because a
  *     signed payment can settle even if the request then fails; account credit
  *     is not debited for a request the gateway rejected.
+ *
+ * A policy file that could not be read refuses every billable call, as it does
+ * on the wallet rail. A failed load leaves no limits in memory, so "no amount
+ * window" is only believed when the file was read. `cannotBill` is how the
+ * caller keeps free models and free reads working through that state: a
+ * published 0 does not prove a call is free (an unpriced partner route
+ * publishes 0 too), so without it every published dispatch is refused.
  */
 export function withSpendPolicy(
   inner: PayFetch,
   control: SpendControl,
   consumeEstimateUsd: () => number | undefined,
+  cannotBill?: (input: RequestInfo | URL, init?: RequestInit) => boolean,
 ): PayFetch {
   return async (input, init) => {
     const published = consumeEstimateUsd();
-    if (published === undefined || !control.hasAmountLimits()) return inner(input, init);
+    if (published === undefined) return inner(input, init);
+    const passesUnchecked =
+      control.getPolicyFileError() === undefined
+        ? !control.hasAmountLimits()
+        : (cannotBill?.(input, init) ?? false);
+    if (passesUnchecked) return inner(input, init);
 
     const estimate = Number.isFinite(published) && published > 0 ? published : 0;
 

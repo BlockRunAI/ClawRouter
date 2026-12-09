@@ -2770,6 +2770,33 @@ function refuseOverCostCap(res: ServerResponse, err: unknown): boolean {
 }
 
 /**
+ * What a model name costs when the gateway resolves it, as on /v1/messages, which
+ * forwards the body as sent, in USDC micros. The gateway takes a catalog id, or a
+ * bare name that an id ends with. A local alias can point the same name at something
+ * cheaper (`deepseek-v4-pro` is shorthand for a free model here and a paid one
+ * there), so it is asked only when no catalog row matches. Of several matching rows,
+ * the dearest.
+ */
+function estimateForwardedModel(
+  model: string,
+  bodyLength: number,
+  maxTokens: number,
+  models: ModelCatalogView["models"],
+): bigint | undefined {
+  const byId = new Map(models.map((m) => [m.id, m]));
+  const name = model.trim().toLowerCase();
+  let dearest: bigint | undefined;
+  for (const { id } of models) {
+    if (id !== name && !id.endsWith(`/${name}`)) continue;
+    const micros = parseMicros(estimateAmount(id, bodyLength, maxTokens, byId));
+    if (micros !== undefined && (dearest === undefined || micros > dearest)) dearest = micros;
+  }
+  return (
+    dearest ?? parseMicros(estimateAmount(resolveModelAlias(model), bodyLength, maxTokens, byId))
+  );
+}
+
+/**
  * A positive cap on /v1/messages. That route forwards the body as sent, so it can't
  * downgrade: every paid call follows the chat path's rule for a pinned model, and a
  * call the budget can't cover is refused. It shares the chat path's session budget.
@@ -2823,16 +2850,10 @@ function capMessagesRequest(
     return { recordSuccess: () => {} };
   }
 
-  const estimate = parseMicros(
+  const estimate =
     model === undefined
       ? undefined
-      : estimateAmount(
-          resolveModelAlias(model),
-          body.length,
-          resolveMaxTokens(parsed),
-          new Map(cap.models.map((m) => [m.id, m])),
-        ),
-  );
+      : estimateForwardedModel(model, body.length, resolveMaxTokens(parsed), cap.models);
 
   let spend: SessionSpend;
   if (cap.mode === "strict") {
@@ -2871,46 +2892,58 @@ function capMessagesRequest(
   };
 }
 
-/** Reads that cannot bill: catalogs, health, and the account's own usage and balance. */
-const ZERO_CAP_FREE_READ =
-  /^\/v1\/(?:models|usage|balance|audio\/models|audio\/voices|images\/models|video\/models|health\/[^/]+)$/;
+/**
+ * Reads that cannot bill: catalogs, health, the account's own usage and
+ * balance, and the status of a voice call already placed.
+ */
+const KEY_RAIL_FREE_READ =
+  /^\/v1\/(?:models|usage|balance|audio\/models|audio\/voices|images\/models|video\/models|health\/[^/]+|voice\/call\/[\w-]+)$/;
 
 /**
- * The key rail's half of a $0 cap. Nothing is signed on this rail, so nothing
- * shows what a call costs: the bearer token is billed server-side. Let through
- * only what cannot bill: a free model on the chat routes, and the listed reads.
- * A GET can bill too (a data route, or the poll that settles a finished video),
- * so anything not listed is refused.
+ * Whether a key-rail dispatch is one that cannot bill: a free model on the chat
+ * routes, or a listed read. Nothing is signed on this rail, so nothing shows
+ * what a call costs (the bearer token is billed server-side), and a GET can
+ * bill too (a data route, or the poll that settles a finished video). Anything
+ * not recognised here is treated as billable.
+ */
+function keyRailCallCannotBill(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  isFree: (model: string) => boolean,
+): boolean {
+  const { pathname } = new URL(input instanceof Request ? input.url : String(input));
+  const path = pathname.slice(Math.max(pathname.indexOf("/v1/"), 0));
+  const method = (init?.method ?? "GET").toUpperCase();
+
+  if (/^\/v1\/(?:chat\/completions|messages)$/.test(path)) {
+    const body = init?.body;
+    let model: unknown;
+    try {
+      const text =
+        typeof body === "string"
+          ? body
+          : body instanceof Uint8Array
+            ? Buffer.from(body).toString()
+            : "";
+      model = (JSON.parse(text) as { model?: unknown }).model;
+    } catch {
+      model = undefined;
+    }
+    return typeof model === "string" && isFree(model);
+  }
+  return KEY_RAIL_FREE_READ.test(path) && (method === "GET" || method === "HEAD");
+}
+
+/**
+ * The key rail's half of a $0 cap: let through only what cannot bill
+ * (`keyRailCallCannotBill`) and refuse the rest.
  */
 function withZeroCapGuard(
   inner: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
   isFree: (model: string) => boolean,
 ): (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> {
   return async (input, init) => {
-    const { pathname } = new URL(input instanceof Request ? input.url : String(input));
-    const path = pathname.slice(Math.max(pathname.indexOf("/v1/"), 0));
-    const method = (init?.method ?? "GET").toUpperCase();
-
-    let allowed: boolean;
-    if (/^\/v1\/(?:chat\/completions|messages)$/.test(path)) {
-      const body = init?.body;
-      let model: unknown;
-      try {
-        const text =
-          typeof body === "string"
-            ? body
-            : body instanceof Uint8Array
-              ? Buffer.from(body).toString()
-              : "";
-        model = (JSON.parse(text) as { model?: unknown }).model;
-      } catch {
-        model = undefined;
-      }
-      allowed = typeof model === "string" && isFree(model);
-    } else {
-      allowed = ZERO_CAP_FREE_READ.test(path) && (method === "GET" || method === "HEAD");
-    }
-    if (!allowed) throw new CostCapError(ZERO_CAP_REFUSAL);
+    if (!keyRailCallCannotBill(input, init, isFree)) throw new CostCapError(ZERO_CAP_REFUSAL);
     return inner(input, init);
   };
 }
@@ -3743,12 +3776,14 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
   // above); there is no signer here, so they move to the only other place every
   // paid call on this rail passes through (#329).
   const keyFetch = apiKey ? createApiKeyFetch(apiKey, fetch, apiBase) : undefined;
+  // Judged on the id as it goes over the wire, never through the local alias
+  // map. /v1/messages forwards its body as sent and the gateway resolves a bare
+  // name its own way: `deepseek-v4-pro` is a free shorthand here and a paid
+  // model there. The chat path has already rewritten its model to the upstream
+  // id by the time it reaches a fetch.
   const isFreeForCap = (model: string) => {
     const { freeIds } = catalog.current();
-    return (
-      freeIds.has(resolveModelAlias(model)) ||
-      [...freeIds].some((id) => toUpstreamModelId(id) === model)
-    );
+    return freeIds.has(model) || [...freeIds].some((id) => toUpstreamModelId(id) === model);
   };
   const payFetch =
     authMode === "api-key"
@@ -3762,6 +3797,8 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
               if (store) store.estimatedUsd = undefined; // consume: polls are not billable
               return published;
             },
+            // Free models and free reads keep working while spending.json is unreadable.
+            (input, init) => keyRailCallCannotBill(input, init, isFreeForCap),
           ),
         )
       : createPayFetchWithPreAuth(fetch, x402!, undefined, {

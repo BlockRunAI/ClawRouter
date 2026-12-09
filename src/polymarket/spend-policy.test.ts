@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   ATTACKER: "0xdeaddeaddeaddeaddeaddeaddeaddeaddeaddead",
   sendTransaction: vi.fn(async () => "0xpolygon-tx"),
   sendWalletBatch: vi.fn(async () => ({ transactionHash: "0xrelayer-tx" })),
+  relayerWait: vi.fn(async () => ({ transactionHash: "0xrelayer-tx" })),
+  submitWalletBatch: vi.fn(async () => ({ wait: h.relayerWait })),
   createPaymentPayload: vi.fn(async () => "0xsigned-authorization"),
   feePost: vi.fn(async () => ({ success: true, deposit: { txHash: "0xdeposit" } })),
   axiosPost: vi.fn(async () => ({
@@ -68,7 +70,10 @@ vi.mock("./setup.js", () => ({
   }),
   getPusdBalance: async () => 5,
 }));
-vi.mock("./relayer.js", () => ({ sendWalletBatch: h.sendWalletBatch }));
+vi.mock("./relayer.js", () => ({
+  sendWalletBatch: h.sendWalletBatch,
+  submitWalletBatch: h.submitWalletBatch,
+}));
 vi.mock("viem", async (importOriginal) => ({
   ...(await importOriginal<typeof import("viem")>()),
   createWalletClient: () => ({ sendTransaction: h.sendTransaction }),
@@ -227,7 +232,22 @@ describe("withdrawFunds consults spend policy before signing the transfer", () =
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/blocked by policy/i);
     expect(h.sendTransaction).not.toHaveBeenCalled();
-    expect(h.sendWalletBatch).not.toHaveBeenCalled();
+    expect(h.submitWalletBatch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a blocked recipient on the relayer path too", async () => {
+    h.sigType = 3;
+    const control = inMemoryControl();
+    control.setPolicy("blockedPayees", [h.ATTACKER]);
+
+    const r = await withdrawFunds(
+      { amount_usd: 3, to_address: h.ATTACKER, confirm: true },
+      { spendControl: control },
+    );
+
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/blocked by policy/i);
+    expect(h.submitWalletBatch).not.toHaveBeenCalled();
   });
 
   it("signs to the default agent wallet and hands policy the destination leg", async () => {
@@ -243,6 +263,82 @@ describe("withdrawFunds consults spend policy before signing the transfer", () =
       network: "eip155:8453",
       asset: BASE_USDC,
     });
+  });
+});
+
+describe("withdrawFunds counts a transfer once it is handed over", () => {
+  // Signed and submitted = spend. Confirmation comes later and can fail or time
+  // out on a transfer that still lands, so it must never hand the budget back.
+  function dailyControl(): SpendControl {
+    const control = inMemoryControl();
+    control.setLimit("daily", 5);
+    return control;
+  }
+
+  it("keeps a relayer withdrawal counted when its confirmation does not arrive", async () => {
+    h.sigType = 3;
+    h.relayerWait.mockRejectedValueOnce(
+      new Error("Withdraw: relayer batch did not confirm (tx relayer-1)."),
+    );
+    const control = dailyControl();
+
+    const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
+
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/did not confirm/i);
+    expect(r.text).toMatch(/counted against any spend limits/i);
+    expect(r.text).toMatch(/do not retry blindly/i);
+    expect(h.submitWalletBatch).toHaveBeenCalledTimes(1);
+    // No "re-run to retry" hint from the relayer: this path gives its own advice.
+    expect(h.submitWalletBatch).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      "Withdraw",
+      "",
+    );
+    expect(control.getSpending("daily")).toBe(3);
+    // The rest of the window is all a second withdrawal may take.
+    expect(control.checkAmount(3).allowed).toBe(false);
+  });
+
+  it("keeps a direct withdrawal counted when its receipt does not arrive", async () => {
+    h.waitForReceipt.mockRejectedValueOnce(new Error("receipt timeout"));
+    const control = dailyControl();
+
+    const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
+
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/counted against any spend limits/i);
+    expect(h.sendTransaction).toHaveBeenCalledTimes(1);
+    expect(control.getSpending("daily")).toBe(3);
+  });
+
+  it("releases the budget when the submit itself fails", async () => {
+    // As on the direct path, where a failed sendTransaction releases too. A
+    // submit whose reply was lost in transit is not told apart from a refusal.
+    h.sigType = 3;
+    h.submitWalletBatch.mockRejectedValueOnce(new Error("relayer refused the batch"));
+    const control = dailyControl();
+
+    const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
+
+    expect(r.isError).toBe(true);
+    expect(r.text).not.toMatch(/counted against any spend limits/i);
+    expect(control.getSpending("daily")).toBe(0);
+    expect(control.checkAmount(5).allowed).toBe(true);
+  });
+
+  it("confirms a relayer withdrawal before reporting it", async () => {
+    h.sigType = 3;
+    const control = dailyControl();
+
+    const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
+
+    expect(r.isError).toBeFalsy();
+    expect(h.relayerWait).toHaveBeenCalledTimes(1);
+    expect(h.sendTransaction).not.toHaveBeenCalled();
+    expect(r.text).toContain("0xrelayer-tx");
+    expect(control.getSpending("daily")).toBe(3);
   });
 });
 

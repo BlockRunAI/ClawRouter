@@ -268,7 +268,10 @@ export function createPayFetchWithPreAuth(
       // fail the request rather than risk paying twice.
       let paymentInFlight = false;
       try {
-        const payload = await client.createPaymentPayload(cached.paymentRequired);
+        // A copy per payment: the spend hook finds a payment's budget hold by
+        // the identity of the terms object it signs, so two requests signing
+        // the one cached object at once would share a hold and count once.
+        const payload = await client.createPaymentPayload(structuredClone(cached.paymentRequired));
         const headers = httpClient.encodePaymentSignatureHeader(payload);
         const preAuthRequest = request.clone();
         for (const [key, value] of Object.entries(headers)) {
