@@ -135,11 +135,70 @@ describe("the policy on a real x402 client", () => {
     expect(signed()).toBe(1);
   });
 
+  it("refuses, unsigned, an offer that splits its amount across recipients", async () => {
+    const { x402, signed } = client();
+    const split = {
+      ...offer(BASE_USDC),
+      extra: {
+        name: "USD Coin",
+        version: "2",
+        splits: [{ payTo: "0x1aA67D6375b98C476C427C7aca397045F52e25E1", amount: "999" }],
+      },
+    };
+    await expect(x402.createPaymentPayload(challenge([split]))).rejects.toBeInstanceOf(
+      PaymentTermsError,
+    );
+    expect(signed()).toBe(0);
+  });
+
   it("still signs the live Base offer", async () => {
     const { x402, signed } = client();
     const payload = await x402.createPaymentPayload(challenge([offer(BASE_USDC)]));
     expect(payload.accepted.network).toBe("eip155:8453");
     expect(signed()).toBe(1);
+  });
+});
+
+describe("split recipients", () => {
+  // @x402/svm 2.33 signs `extra.splits`: further payees taking a share of the
+  // amount. The payee lists in spending.json only ever see `payTo`.
+  const OTHER = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+  const solOffer = (extra?: unknown) => ({ network: SOL_MAINNET, asset: SOL_USDC, extra });
+
+  it("refuses an offer that names further recipients", () => {
+    expect(isPayableTerms(solOffer({ splits: [{ payTo: OTHER, amount: "999" }] }))).toBe(false);
+    // On every chain: the rule is one payee, whichever signer learns splits next.
+    expect(
+      isPayableTerms({
+        network: "eip155:8453",
+        asset: BASE_USDC,
+        extra: { name: "USD Coin", version: "2", splits: [{ payTo: OTHER, amount: "1" }] },
+      }),
+    ).toBe(false);
+  });
+
+  it("refuses a splits value it cannot read as an empty list", () => {
+    expect(isPayableTerms(solOffer({ splits: "none" }))).toBe(false);
+    expect(isPayableTerms(solOffer({ splits: { 0: { payTo: OTHER, amount: "1" } } }))).toBe(false);
+  });
+
+  it("accepts the offers that name none, as the live gateways' do", () => {
+    expect(isPayableTerms(solOffer())).toBe(true);
+    expect(isPayableTerms(solOffer({ feePayer: OTHER }))).toBe(true);
+    expect(isPayableTerms(solOffer({ splits: [] }))).toBe(true);
+    expect(isPayableTerms(solOffer({ splits: null }))).toBe(true);
+  });
+
+  it("refuses at the batch payer's hook, and says why", async () => {
+    let hook: ((ctx: { selectedRequirements: unknown }) => Promise<unknown>) | undefined;
+    registerPaymentTermsHook({
+      onBeforePaymentCreation: (h) => {
+        hook = h as typeof hook;
+      },
+    });
+    await expect(
+      hook!({ selectedRequirements: solOffer({ splits: [{ payTo: OTHER, amount: "999" }] }) }),
+    ).rejects.toThrow(/split across several recipients.*single payee.*Nothing was signed/);
   });
 });
 
