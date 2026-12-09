@@ -15,11 +15,18 @@ import axios from "axios";
 import {
   BaseError,
   encodeFunctionData,
+  FeeCapTooHighError,
+  FeeCapTooLowError,
   formatUnits,
   http,
   createWalletClient,
   HttpRequestError,
-  RpcRequestError,
+  InsufficientFundsError,
+  IntrinsicGasTooHighError,
+  IntrinsicGasTooLowError,
+  NonceTooLowError,
+  TipAboveFeeCapError,
+  TransactionTypeNotSupportedError,
   type Hex,
 } from "viem";
 import { polygon } from "viem/chains";
@@ -58,17 +65,32 @@ async function rawPusdBalance(owner: Hex): Promise<bigint> {
   });
 }
 
+/** viem's names for a node rejecting a transaction as it validates it: none of these enters the mempool. */
+const REJECTED_ON_VALIDATION = [
+  FeeCapTooHighError,
+  FeeCapTooLowError,
+  InsufficientFundsError,
+  IntrinsicGasTooHighError,
+  IntrinsicGasTooLowError,
+  TipAboveFeeCapError,
+  TransactionTypeNotSupportedError,
+];
+
 /**
- * Whether the Polygon node answered the broadcast with a refusal: a JSON-RPC error
- * (insufficient gas, bad nonce…) or an HTTP 4xx. A timeout, a dropped connection
- * or a 5xx says nothing about whether the transaction reached the mempool.
+ * Whether the Polygon node's answer to the broadcast proves the transaction was
+ * thrown away: it failed validation, or the request was turned down with an HTTP
+ * 4xx. Any other JSON-RPC error does not prove that. "already known" means it is
+ * in the mempool, and an internal error or a relay's own timeout says nothing
+ * either way, like a dropped connection or a 5xx.
  */
 function nodeRefused(err: unknown): boolean {
   if (!(err instanceof BaseError)) return false;
   return (
     err.walk(
       (e) =>
-        e instanceof RpcRequestError ||
+        REJECTED_ON_VALIDATION.some((rejection) => e instanceof rejection) ||
+        // viem files "already known" under this name too.
+        (e instanceof NonceTooLowError && /nonce too low/i.test(e.details)) ||
         (e instanceof HttpRequestError && isClientErrorStatus(e.status)),
     ) !== null
   );

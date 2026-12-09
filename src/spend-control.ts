@@ -1142,7 +1142,7 @@ export function parseQuotedAmountMicros(selected: {
   return BigInt(raw);
 }
 
-function parseQuotedAmountUsd(selected: {
+export function parseQuotedAmountUsd(selected: {
   amount?: string;
   maxAmountRequired?: string;
 }): number | undefined {

@@ -1,16 +1,23 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generatePrivateKey } from "viem/accounts";
 import { wrapFetchWithPayment } from "@x402/fetch";
 
-import { createDoctorKeyFetch, createDoctorX402Client } from "./doctor.js";
+import { analyzeWithApiKey, createDoctorKeyFetch, createDoctorX402Client } from "./doctor.js";
 import {
   SpendControl,
   InMemorySpendControlStorage,
   CAIP2_BASE,
   UnreadableSpendPolicyError,
+  getSharedSpendControl,
+  setSharedSpendControl,
 } from "./spend-control.js";
+
+vi.mock("./api-key.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api-key.js")>()),
+  resolveApiKey: async () => ({ key: "brk_live_test", source: "env" }),
+}));
 
 /**
  * Doctor builds its own x402 client and pays a real endpoint. Until this
@@ -161,5 +168,59 @@ describe("doctor's API-key call obeys the amount limits", () => {
     expect(res.status).toBe(200);
     expect(hits).toBe(1);
     expect(control.getSpending("daily")).toBeCloseTo(0.003, 6);
+  });
+});
+
+describe("doctor's analysis call with an API key", () => {
+  // The call doctor really makes, not the helper on its own: the policy is the
+  // process-wide one and the gateway is whatever `fetch` reaches.
+  const diagnostics = { issues: [] } as unknown as Parameters<typeof analyzeWithApiKey>[0];
+  let previous: SpendControl;
+  let gateway: ReturnType<typeof vi.fn>;
+  let printed: string[];
+
+  beforeEach(() => {
+    previous = getSharedSpendControl();
+    gateway = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", gateway);
+    printed = [];
+    vi.spyOn(console, "log").mockImplementation((line?: unknown) => {
+      printed.push(String(line));
+    });
+  });
+
+  afterEach(() => {
+    setSharedSpendControl(previous);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("is refused by a per-request limit before anything is sent", async () => {
+    const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
+    control.setLimit("perRequest", 0.0001);
+    setSharedSpendControl(control);
+
+    await analyzeWithApiKey(diagnostics, undefined, "sonnet");
+
+    expect(gateway).not.toHaveBeenCalled();
+    expect(printed.join("\n")).toMatch(/refused by your spend policy/i);
+  });
+
+  it("goes to the gateway and is counted when the limits allow it", async () => {
+    const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
+    control.setLimit("daily", 1);
+    setSharedSpendControl(control);
+
+    await analyzeWithApiKey(diagnostics, undefined, "sonnet");
+
+    expect(gateway).toHaveBeenCalledTimes(1);
+    expect(String(gateway.mock.calls[0]?.[0])).toMatch(/\/v1\/chat\/completions$/);
+    expect(control.getSpending("daily")).toBeGreaterThan(0);
   });
 });

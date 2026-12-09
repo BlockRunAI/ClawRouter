@@ -716,7 +716,7 @@ async function analyzeWithAI(
  * through the payment machinery above would add branches to code whose only
  * job is signing.
  */
-async function analyzeWithApiKey(
+export async function analyzeWithApiKey(
   diagnostics: DiagnosticResult,
   userQuestion: string | undefined,
   model: DoctorModel,

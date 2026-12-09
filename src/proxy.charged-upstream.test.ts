@@ -19,7 +19,7 @@ const PAID_MODEL = "anthropic/claude-sonnet-4.6";
 let upstream: Server;
 /** Chat requests that arrived carrying a signed payment. */
 let paidCalls: string[] = [];
-let failure: "charged" | "plain" = "charged";
+let failure: "charged" | "plain" | "throttled-then-charged" = "charged";
 
 const challenge = Buffer.from(
   JSON.stringify({
@@ -69,12 +69,17 @@ beforeAll(async () => {
         return;
       }
       paidCalls.push(model);
+      if (failure === "throttled-then-charged" && paidCalls.length === 1) {
+        res.writeHead(429, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "rate limited", type: "rate_limit_error" } }));
+        return;
+      }
       res.writeHead(502, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify(
-          failure === "charged"
-            ? CHARGED_BODY
-            : { error: { message: "upstream exploded", type: "api_error" } },
+          failure === "plain"
+            ? { error: { message: "upstream exploded", type: "api_error" } }
+            : CHARGED_BODY,
         ),
       );
     });
@@ -138,6 +143,19 @@ describe("a failure the gateway says it already charged for", () => {
 
     expect(res.status).toBe(502);
     expect(paidCalls).toHaveLength(1);
+    expect(body.payment_status).toBe("charged");
+  }, 30_000);
+
+  it("does not move on when the retry of a throttled model comes back charged", async () => {
+    // A routed 429 is retried once on the same model before the chain moves on.
+    failure = "throttled-then-charged";
+    const p = await proxy();
+    const res = await chat(p, "blockrun/auto", `throttled ${Date.now()}`);
+    const body = (await res.json()) as { payment_status?: string };
+
+    expect(res.status).toBe(502);
+    expect(paidCalls).toHaveLength(2);
+    expect(paidCalls[1]).toBe(paidCalls[0]);
     expect(body.payment_status).toBe("charged");
   }, 30_000);
 

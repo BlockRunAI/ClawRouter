@@ -23,6 +23,7 @@
 import {
   assertSpendPolicyAllows,
   getSharedSpendControl,
+  parseQuotedAmountUsd,
   SpendControl,
   type QuotedRequirements,
 } from "../spend-control.js";
@@ -100,18 +101,20 @@ export async function signUnderSpendPolicy<T>(
 ): Promise<T> {
   const control = resolveSpendControl(deps);
   const reservation = assertSpendPolicyAllows(control, quote);
+  // A hold lasts two minutes and `sign` can hang for longer on a dead connection.
+  // An expired hold has nothing left to settle, so the amount is recorded directly.
+  const count = () => {
+    if (reservation === undefined || control.settleReservation(reservation, { action })) return;
+    const usd = parseQuotedAmountUsd(quote);
+    if (usd !== undefined) control.record(usd, { action });
+  };
   try {
     const signed = await sign();
-    if (reservation !== undefined) control.settleReservation(reservation, { action });
+    count();
     return signed;
   } catch (err) {
-    if (reservation !== undefined) {
-      if (err instanceof SubmitOutcomeUnknownError) {
-        control.settleReservation(reservation, { action });
-      } else {
-        control.releaseReservation(reservation);
-      }
-    }
+    if (err instanceof SubmitOutcomeUnknownError) count();
+    else if (reservation !== undefined) control.releaseReservation(reservation);
     throw err;
   }
 }

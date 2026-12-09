@@ -2770,6 +2770,16 @@ function refuseOverCostCap(res: ServerResponse, err: unknown): boolean {
 }
 
 /**
+ * A Claude model name in the catalog's spelling. Anthropic's own API writes the
+ * version with a dash and may add a release date, and the gateway serves those
+ * names: `claude-sonnet-4-5-20250929` is the catalog's `claude-sonnet-4.5`.
+ */
+function catalogSpelling(name: string): string {
+  if (!/(^|\/)claude-/.test(name)) return name;
+  return name.replace(/-\d{8}$/, "").replace(/(claude-[a-z]+-\d+)-(\d+)$/, "$1.$2");
+}
+
+/**
  * What a model name costs when the gateway resolves it, as on /v1/messages, which
  * forwards the body as sent, in USDC micros. The gateway takes a catalog id, or a
  * bare name that an id ends with. A local alias can point the same name at something
@@ -2784,7 +2794,7 @@ function estimateForwardedModel(
   models: ModelCatalogView["models"],
 ): bigint | undefined {
   const byId = new Map(models.map((m) => [m.id, m]));
-  const name = model.trim().toLowerCase();
+  const name = catalogSpelling(model.trim().toLowerCase());
   let dearest: bigint | undefined;
   for (const { id } of models) {
     if (id !== name && !id.endsWith(`/${name}`)) continue;
@@ -5583,7 +5593,7 @@ async function tryModelRequest(
       // Clone response to read body without consuming it
       const errorBodyChunks = await readBodyWithTimeout(response.body, ERROR_BODY_READ_TIMEOUT_MS);
       const errorBody = Buffer.concat(errorBodyChunks).toString();
-      if (gatewaySaysCharged(errorBody)) {
+      if (paid && gatewaySaysCharged(errorBody)) {
         return {
           success: false,
           errorBody,

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { WalletClient } from "viem";
+import { createWalletClient, http, type WalletClient } from "viem";
+import { polygon } from "viem/chains";
+import { OrderBuilder, Side, SignatureTypeV2 } from "@polymarket/clob-client-v2";
 
 /**
  * A relayer batch is signed and submitted inside one SDK call. These tests pin how
@@ -62,6 +64,30 @@ describe("the Polymarket key's signature count", () => {
   it("moves each time the key signs", async () => {
     const before = polymarketSignatureCount();
     await getPolymarketAccount().signMessage({ message: "hello" });
+    expect(polymarketSignatureCount()).toBe(before + 1);
+  });
+});
+
+describe("CLOB order signing", () => {
+  // The order paths read "was anything signed" from this count, so the SDK's
+  // order builder has to sign through the counted account in both modes.
+  it.each([
+    ["EOA", SignatureTypeV2.EOA, undefined],
+    ["POLY_1271 deposit wallet", SignatureTypeV2.POLY_1271, WALLET],
+  ])("moves the count (%s)", async (_label, signatureType, funder) => {
+    const wallet = createWalletClient({
+      account: getPolymarketAccount(),
+      chain: polygon,
+      transport: http("http://127.0.0.1:9"), // never contacted: a local account signs in-process
+    });
+    const builder = new OrderBuilder(wallet, 137, signatureType, funder);
+    const before = polymarketSignatureCount();
+
+    await builder.buildOrder(
+      { tokenID: "123456789", price: 0.5, size: 10, side: Side.BUY },
+      { tickSize: "0.01", negRisk: false },
+    );
+
     expect(polymarketSignatureCount()).toBe(before + 1);
   });
 });

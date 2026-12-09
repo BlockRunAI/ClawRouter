@@ -88,7 +88,6 @@ vi.mock("./constants.js", async (importOriginal) => ({
 
 import { ApiError } from "@polymarket/clob-client-v2";
 import { x402Client } from "@x402/fetch";
-import { HttpRequestError, RpcRequestError, TransactionRejectedRpcError } from "viem";
 import { runPolicyCommand } from "../commands/policy.js";
 import { fundVault } from "./fund.js";
 import { signUnderSpendPolicy, SubmitOutcomeUnknownError } from "./spend-policy.js";
@@ -396,56 +395,8 @@ describe("withdrawFunds counts a transfer once it is handed over", () => {
     expect(control.checkAmount(3).allowed).toBe(false);
   });
 
-  describe("a direct withdrawal whose broadcast fails", () => {
-    const RPC = "https://polygon.example";
-    const noAnswer = () => new HttpRequestError({ url: RPC, body: {} });
-
-    it("stays counted when the node never answers the signed transaction", async () => {
-      h.sendTransaction.mockImplementationOnce(async () => {
-        h.signatures += 1; // viem signed it, then the node's reply never came
-        throw noAnswer();
-      });
-      const control = dailyControl();
-
-      const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
-
-      expect(r.isError).toBe(true);
-      expect(r.text).toMatch(/counted against any spend limits/i);
-      expect(r.text).toMatch(/do not retry blindly/i);
-      expect(control.getSpending("daily")).toBe(3);
-    });
-
-    it("is released when the node refuses the signed transaction", async () => {
-      h.sendTransaction.mockImplementationOnce(async () => {
-        h.signatures += 1;
-        throw new TransactionRejectedRpcError(
-          new RpcRequestError({
-            body: {},
-            error: { code: -32003, message: "insufficient funds for gas" },
-            url: RPC,
-          }),
-        );
-      });
-      const control = dailyControl();
-
-      const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
-
-      expect(r.isError).toBe(true);
-      expect(r.text).not.toMatch(/counted against any spend limits/i);
-      expect(control.getSpending("daily")).toBe(0);
-    });
-
-    it("is released when it fails before anything is signed", async () => {
-      // The same error, but from the nonce or gas lookup: nothing left this machine.
-      h.sendTransaction.mockRejectedValueOnce(noAnswer());
-      const control = dailyControl();
-
-      const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
-
-      expect(r.isError).toBe(true);
-      expect(control.getSpending("daily")).toBe(0);
-    });
-  });
+  // The direct path's failures are pinned against real viem and a local node in
+  // withdraw.broadcast.test.ts.
 
   it("releases the budget when the relayer refuses the batch", async () => {
     h.sigType = 3;
@@ -489,6 +440,29 @@ describe("signUnderSpendPolicy", () => {
     ).rejects.toBe(unknown);
 
     expect(control.getSpending("daily")).toBe(3);
+  });
+
+  it.each([
+    ["an unknown outcome", new SubmitOutcomeUnknownError("no answer")],
+    ["success", undefined],
+  ])("still counts %s that arrives after the reservation has expired", async (_name, failure) => {
+    // A submit that hangs for minutes outlives its two-minute hold, and the next
+    // policy check clears the expired hold away.
+    let clock = Date.now();
+    const control = new SpendControl({
+      storage: new InMemorySpendControlStorage(),
+      now: () => clock,
+    });
+    control.setLimit("daily", 5);
+
+    await signUnderSpendPolicy({ spendControl: control }, quote, "test", async () => {
+      clock += 3 * 60_000;
+      control.checkAmount(0.01);
+      if (failure) throw failure;
+    }).catch(() => {});
+
+    expect(control.getSpending("daily")).toBe(3);
+    expect(control.checkAmount(3).allowed).toBe(false);
   });
 
   it("releases the budget on any other failure", async () => {
