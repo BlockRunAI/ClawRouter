@@ -317,7 +317,11 @@ describe("payment pre-auth — per-request pricing safety", () => {
     // was recorded, the other settled at the gateway uncounted.
     const gw = fakeGateway();
     const client = testClient();
-    const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
+    let clock = Date.now();
+    const control = new SpendControl({
+      storage: new InMemorySpendControlStorage(),
+      now: () => clock,
+    });
     control.setLimit("hourly", 1);
     registerSpendPolicyHook(client, control);
     const pay = createPayFetchWithPreAuth(gw.fn, client, undefined, {
@@ -345,6 +349,9 @@ describe("payment pre-auth — per-request pricing safety", () => {
 
     expect(gw.calls.map((c) => c.paid)).toEqual([true, true]); // both rode the cache
     expect(control.getStatus().calls).toBe(3);
+    // Past the life of a hold, so only recorded spend is left: an orphaned hold
+    // would read as spent until it expired, then vanish.
+    clock += 5 * 60_000;
     expect(control.getSpending("hourly")).toBeCloseTo(0.003, 9);
   });
 

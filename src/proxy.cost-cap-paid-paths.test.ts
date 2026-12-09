@@ -251,6 +251,19 @@ describe("maxCostPerRun of 0", () => {
     expect(billed).toEqual([]);
   });
 
+  it("refuses a name the gateway bills, even where it is a local alias for a free model", async () => {
+    // /v1/messages forwards its body as sent, so the gateway resolves the name
+    // itself. `deepseek-v4-pro` is a free shorthand here and a paid model there.
+    const p = await proxy("key", 0);
+    await expectRefused(
+      await post(p, "/v1/messages", {
+        model: "deepseek-v4-pro",
+        max_tokens: 10,
+        messages: user("hi"),
+      }),
+    );
+  });
+
   it("lets the key rail check on a voice call, but not place one", async () => {
     const p = await proxy("key", 0);
     await expectRefused(await post(p, "/v1/voice/call", { to: "+14155550100", task: "hi" }));

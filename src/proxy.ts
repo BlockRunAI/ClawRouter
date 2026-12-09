@@ -3755,12 +3755,14 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
   // above); there is no signer here, so they move to the only other place every
   // paid call on this rail passes through (#329).
   const keyFetch = apiKey ? createApiKeyFetch(apiKey, fetch, apiBase) : undefined;
+  // Judged on the id as it goes over the wire, never through the local alias
+  // map. /v1/messages forwards its body as sent and the gateway resolves a bare
+  // name its own way: `deepseek-v4-pro` is a free shorthand here and a paid
+  // model there. The chat path has already rewritten its model to the upstream
+  // id by the time it reaches a fetch.
   const isFreeForCap = (model: string) => {
     const { freeIds } = catalog.current();
-    return (
-      freeIds.has(resolveModelAlias(model)) ||
-      [...freeIds].some((id) => toUpstreamModelId(id) === model)
-    );
+    return freeIds.has(model) || [...freeIds].some((id) => toUpstreamModelId(id) === model);
   };
   const payFetch =
     authMode === "api-key"

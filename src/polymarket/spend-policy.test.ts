@@ -286,7 +286,8 @@ describe("withdrawFunds counts a transfer once it is handed over", () => {
 
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/did not confirm/i);
-    expect(r.text).toMatch(/counts against your spend limits/i);
+    expect(r.text).toMatch(/counted against any spend limits/i);
+    expect(r.text).toMatch(/do not retry blindly/i);
     expect(h.submitWalletBatch).toHaveBeenCalledTimes(1);
     expect(control.getSpending("daily")).toBe(3);
     // The rest of the window is all a second withdrawal may take.
@@ -300,12 +301,14 @@ describe("withdrawFunds counts a transfer once it is handed over", () => {
     const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
 
     expect(r.isError).toBe(true);
-    expect(r.text).toMatch(/counts against your spend limits/i);
+    expect(r.text).toMatch(/counted against any spend limits/i);
     expect(h.sendTransaction).toHaveBeenCalledTimes(1);
     expect(control.getSpending("daily")).toBe(3);
   });
 
-  it("releases the budget when the relayer never accepted the batch", async () => {
+  it("releases the budget when the submit itself fails", async () => {
+    // As on the direct path, where a failed sendTransaction releases too. A
+    // submit whose reply was lost in transit is not told apart from a refusal.
     h.sigType = 3;
     h.submitWalletBatch.mockRejectedValueOnce(new Error("relayer refused the batch"));
     const control = dailyControl();
@@ -313,7 +316,7 @@ describe("withdrawFunds counts a transfer once it is handed over", () => {
     const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
 
     expect(r.isError).toBe(true);
-    expect(r.text).not.toMatch(/counts against your spend limits/i);
+    expect(r.text).not.toMatch(/counted against any spend limits/i);
     expect(control.getSpending("daily")).toBe(0);
     expect(control.checkAmount(5).allowed).toBe(true);
   });

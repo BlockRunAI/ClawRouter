@@ -170,6 +170,7 @@ export async function withdrawFunds(
             [{ target: PUSD_COLLATERAL, value: "0", data }],
             owner,
             "Withdraw",
+            "", // the advice for an unconfirmed withdrawal is given below
           );
         }
         const account = getPolymarketAccount();
@@ -201,9 +202,9 @@ export async function withdrawFunds(
     } catch (err) {
       return {
         text: [
-          await mapClobError(err),
-          `The transfer was already submitted and may still complete, so it counts against your spend limits.`,
-          `Check GET ${BRIDGE_API_HOST}/status/${owner} and the wallet's pUSD balance before withdrawing again.`,
+          (await mapClobError(err)).trim(),
+          `The signed transfer had already been submitted, so it is counted against any spend limits you have set, whether or not it went through.`,
+          `Do not retry blindly: check GET ${BRIDGE_API_HOST}/status/${owner} and the wallet's pUSD balance first.`,
         ].join("\n"),
         isError: true,
       };

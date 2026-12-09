@@ -159,12 +159,14 @@ export type SubmittedWalletBatch = {
  * Resolving means the relayer holds a signed batch it can execute whether or
  * not this process ever sees it confirm, so a caller that accounts for what
  * the batch moves must do it here and wait afterwards. `wait` throws when the
- * batch failed or did not confirm in time.
+ * batch failed on-chain or did not confirm in time (the SDK reports both the
+ * same way); `unconfirmedHint` is the advice appended to that error.
  */
 export async function submitWalletBatch(
   calls: DepositWalletCall[],
   depositWallet: string,
   description: string,
+  unconfirmedHint = `Re-run action:"setup" to check state and retry.`,
 ): Promise<SubmittedWalletBatch> {
   const deadline = String(Math.floor(Date.now() / 1000) + 300);
   const response = await (
@@ -176,7 +178,7 @@ export async function submitWalletBatch(
       if (!confirmed) {
         throw new Error(
           `${description}: relayer batch did not confirm (tx ${response.transactionID}). ` +
-            `Re-run action:"setup" to check state and retry.`,
+            unconfirmedHint,
         );
       }
       return { transactionHash: confirmed.transactionHash };
