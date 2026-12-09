@@ -19,6 +19,7 @@ import { getPolymarketAccount } from "./client.js";
 import { CLOB_HOST, POLYGON_CHAIN_ID, POLYGON_RPC_URLS, RELAYER_URL } from "./constants.js";
 import { loadBuilderCreds, loadL2Creds, saveBuilderCreds, saveL2Creds } from "./creds.js";
 import { deriveApiCreds } from "./l1-auth-1271.js";
+import { isClientErrorStatus, submitSigned } from "./spend-policy.js";
 
 export type { DepositWalletCall };
 
@@ -146,6 +147,20 @@ export async function deployDepositWallet(): Promise<{ transactionHash?: string 
   return { transactionHash: confirmed.transactionHash };
 }
 
+/**
+ * Whether the relayer answered a request with a refusal. The SDK's HTTP client
+ * throws an Error whose message is JSON: `{"error":"request error","status":…}`
+ * when the relayer answered, `{"error":"connection error"}` when nothing came back.
+ */
+function relayerRefused(err: unknown): boolean {
+  try {
+    const failure = JSON.parse((err as Error).message) as { error?: unknown; status?: unknown };
+    return failure.error === "request error" && isClientErrorStatus(failure.status);
+  } catch {
+    return false;
+  }
+}
+
 /** A WALLET batch the relayer has accepted; `wait` resolves once it confirms. */
 export type SubmittedWalletBatch = {
   wait: () => Promise<{ transactionHash?: string }>;
@@ -161,6 +176,9 @@ export type SubmittedWalletBatch = {
  * the batch moves must do it here and wait afterwards. `wait` throws when the
  * batch failed on-chain or did not confirm in time (the SDK reports both the
  * same way); `unconfirmedHint` is the advice appended to that error.
+ *
+ * Throws SubmitOutcomeUnknownError when the batch was signed and sent but the
+ * relayer's answer never came or was a server error: it may hold the batch too.
  */
 export async function submitWalletBatch(
   calls: DepositWalletCall[],
@@ -169,9 +187,13 @@ export async function submitWalletBatch(
   unconfirmedHint = `Re-run action:"setup" to check state and retry.`,
 ): Promise<SubmittedWalletBatch> {
   const deadline = String(Math.floor(Date.now() / 1000) + 300);
-  const response = await (
-    await getRelayClient()
-  ).executeDepositWalletBatch(calls, depositWallet, deadline);
+  const client = await getRelayClient();
+  const response = await submitSigned(
+    () => client.executeDepositWalletBatch(calls, depositWallet, deadline),
+    relayerRefused,
+    `${description}: the relayer did not confirm receiving the signed batch, so it may still execute ` +
+      `(the signature expires in 5 minutes).`,
+  );
   return {
     wait: async () => {
       const confirmed = await response.wait();

@@ -25,6 +25,8 @@ const h = vi.hoisted(() => ({
   })),
   negRisk: false,
   sigType: 0,
+  /** Stands in for the key's signature count: a mock bumps it where the real SDK would sign. */
+  signatures: 0,
   waitForReceipt: vi.fn(async () => ({})),
   clob: {
     getOrderBook: vi.fn(async () => ({
@@ -58,6 +60,7 @@ vi.mock("./wallet-adapter.js", () => ({
 }));
 vi.mock("./client.js", () => ({
   getPolymarketAccount: () => ({ address: h.AGENT }),
+  polymarketSignatureCount: () => h.signatures,
   getClobClient: async () => h.clob,
   checkGeoblock: async () => ({}),
   resetClobClient: () => {},
@@ -83,9 +86,12 @@ vi.mock("./constants.js", async (importOriginal) => ({
   getSigType: () => h.sigType,
 }));
 
+import { ApiError } from "@polymarket/clob-client-v2";
 import { x402Client } from "@x402/fetch";
+import { HttpRequestError, RpcRequestError, TransactionRejectedRpcError } from "viem";
 import { runPolicyCommand } from "../commands/policy.js";
 import { fundVault } from "./fund.js";
+import { signUnderSpendPolicy, SubmitOutcomeUnknownError } from "./spend-policy.js";
 import { executeTrade, getSessionLedger } from "./orders.js";
 import { redeemPosition } from "./redeem.js";
 import { buildPolymarketTool } from "./tool.js";
@@ -204,6 +210,66 @@ describe("executeTrade consults spend policy before signing the order", () => {
     expect(control.check(5, counterparty).allowed).toBe(true);
   });
 
+  describe("an order that was signed and sent", () => {
+    const counterparty = { payTo: CTF_EXCHANGE_V2, network: "eip155:137", asset: PUSD_COLLATERAL };
+    /** The SDK signs the order, then its POST ends this way. */
+    const signedThenFails = (err: Error) =>
+      h.clob.createAndPostOrder.mockImplementationOnce(async () => {
+        h.signatures += 1;
+        throw err;
+      });
+
+    it.each([
+      ["never answers", new ApiError("Network Error")],
+      ["answers with a server error", new ApiError("Service Unavailable", 503)],
+    ])("stays counted when the CLOB %s", async (_name, err) => {
+      const control = inMemoryControl();
+      control.setLimit("session", 5); // exactly one $5 order's worth
+      signedThenFails(err);
+      const before = getSessionLedger().totalUsd;
+
+      const r = await executeTrade(limitBuy, { spendControl: control });
+
+      expect(r.isError).toBe(true);
+      expect(r.text).toMatch(/may be live/i);
+      expect(r.text).toMatch(/counted against any spend limits/i);
+      expect(r.text).toMatch(/action:"orders"/);
+      // Neither ledger hands the notional back: the order may be resting in the book.
+      expect(getSessionLedger().totalUsd).toBe(before + 5);
+      expect(control.check(5, counterparty).allowed).toBe(false);
+    });
+
+    it("is released when the CLOB refuses it", async () => {
+      const control = inMemoryControl();
+      control.setLimit("session", 5);
+      signedThenFails(new ApiError("not enough balance", 400));
+      const before = getSessionLedger().totalUsd;
+
+      const r = await executeTrade(limitBuy, { spendControl: control });
+
+      expect(r.isError).toBe(true);
+      expect(r.text).not.toMatch(/counted against any spend limits/i);
+      expect(getSessionLedger().totalUsd).toBe(before);
+      expect(control.check(5, counterparty).allowed).toBe(true);
+    });
+  });
+
+  it("releases an order whose request failed before anything was signed", async () => {
+    const control = inMemoryControl();
+    control.setLimit("session", 5);
+    h.clob.createAndPostOrder.mockRejectedValueOnce(new ApiError("Network Error"));
+    const before = getSessionLedger().totalUsd;
+
+    const r = await executeTrade(limitBuy, { spendControl: control });
+
+    expect(r.isError).toBe(true);
+    expect(getSessionLedger().totalUsd).toBe(before);
+    expect(
+      control.check(5, { payTo: CTF_EXCHANGE_V2, network: "eip155:137", asset: PUSD_COLLATERAL })
+        .allowed,
+    ).toBe(true);
+  });
+
   it("routes negRisk markets to the NegRisk exchange, so an allowlist for the plain one refuses", async () => {
     h.negRisk = true;
     const control = inMemoryControl();
@@ -313,9 +379,75 @@ describe("withdrawFunds counts a transfer once it is handed over", () => {
     expect(control.getSpending("daily")).toBe(3);
   });
 
-  it("releases the budget when the submit itself fails", async () => {
-    // As on the direct path, where a failed sendTransaction releases too. A
-    // submit whose reply was lost in transit is not told apart from a refusal.
+  it("keeps a relayer withdrawal counted when the relayer never answers the submit", async () => {
+    h.sigType = 3;
+    h.submitWalletBatch.mockRejectedValueOnce(
+      new SubmitOutcomeUnknownError("Withdraw: the relayer did not answer."),
+    );
+    const control = dailyControl();
+
+    const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
+
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/the relayer did not answer/);
+    expect(r.text).toMatch(/counted against any spend limits/i);
+    expect(r.text).toMatch(/do not retry blindly/i);
+    expect(control.getSpending("daily")).toBe(3);
+    expect(control.checkAmount(3).allowed).toBe(false);
+  });
+
+  describe("a direct withdrawal whose broadcast fails", () => {
+    const RPC = "https://polygon.example";
+    const noAnswer = () => new HttpRequestError({ url: RPC, body: {} });
+
+    it("stays counted when the node never answers the signed transaction", async () => {
+      h.sendTransaction.mockImplementationOnce(async () => {
+        h.signatures += 1; // viem signed it, then the node's reply never came
+        throw noAnswer();
+      });
+      const control = dailyControl();
+
+      const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
+
+      expect(r.isError).toBe(true);
+      expect(r.text).toMatch(/counted against any spend limits/i);
+      expect(r.text).toMatch(/do not retry blindly/i);
+      expect(control.getSpending("daily")).toBe(3);
+    });
+
+    it("is released when the node refuses the signed transaction", async () => {
+      h.sendTransaction.mockImplementationOnce(async () => {
+        h.signatures += 1;
+        throw new TransactionRejectedRpcError(
+          new RpcRequestError({
+            body: {},
+            error: { code: -32003, message: "insufficient funds for gas" },
+            url: RPC,
+          }),
+        );
+      });
+      const control = dailyControl();
+
+      const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
+
+      expect(r.isError).toBe(true);
+      expect(r.text).not.toMatch(/counted against any spend limits/i);
+      expect(control.getSpending("daily")).toBe(0);
+    });
+
+    it("is released when it fails before anything is signed", async () => {
+      // The same error, but from the nonce or gas lookup: nothing left this machine.
+      h.sendTransaction.mockRejectedValueOnce(noAnswer());
+      const control = dailyControl();
+
+      const r = await withdrawFunds({ amount_usd: 3, confirm: true }, { spendControl: control });
+
+      expect(r.isError).toBe(true);
+      expect(control.getSpending("daily")).toBe(0);
+    });
+  });
+
+  it("releases the budget when the relayer refuses the batch", async () => {
     h.sigType = 3;
     h.submitWalletBatch.mockRejectedValueOnce(new Error("relayer refused the batch"));
     const control = dailyControl();
@@ -339,6 +471,37 @@ describe("withdrawFunds counts a transfer once it is handed over", () => {
     expect(h.sendTransaction).not.toHaveBeenCalled();
     expect(r.text).toContain("0xrelayer-tx");
     expect(control.getSpending("daily")).toBe(3);
+  });
+});
+
+describe("signUnderSpendPolicy", () => {
+  const quote = { payTo: h.AGENT, network: CAIP2_BASE, asset: BASE_USDC, amount: "3000000" };
+
+  it("keeps the budget counted when the outcome of a signed submit is unknown", async () => {
+    const control = inMemoryControl();
+    control.setLimit("daily", 5);
+    const unknown = new SubmitOutcomeUnknownError("no answer");
+
+    await expect(
+      signUnderSpendPolicy({ spendControl: control }, quote, "test", async () => {
+        throw unknown;
+      }),
+    ).rejects.toBe(unknown);
+
+    expect(control.getSpending("daily")).toBe(3);
+  });
+
+  it("releases the budget on any other failure", async () => {
+    const control = inMemoryControl();
+    control.setLimit("daily", 5);
+
+    await expect(
+      signUnderSpendPolicy({ spendControl: control }, quote, "test", async () => {
+        throw new Error("refused");
+      }),
+    ).rejects.toThrow("refused");
+
+    expect(control.getSpending("daily")).toBe(0);
   });
 });
 

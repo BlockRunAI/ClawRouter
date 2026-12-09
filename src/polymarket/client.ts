@@ -36,6 +36,7 @@ import { loadDepositWalletForSigner, loadL2Creds, saveL2Creds } from "./creds.js
 import { deriveApiCreds } from "./l1-auth-1271.js";
 
 let _account: PrivateKeyAccount | null = null;
+let _signatures = 0;
 let _clobClient: ClobClient | null = null;
 let _clobClientKey = "";
 let _proxyApplied = false;
@@ -99,12 +100,45 @@ export function installUnderscoreHeaderBridge(instance: {
 installUnderscoreHeaderBridge(axios as never);
 _bridgeApplied = true;
 
+const SIGNING_METHODS = [
+  "sign",
+  "signAuthorization",
+  "signMessage",
+  "signTransaction",
+  "signTypedData",
+] as const;
+
+/** The same account, with every signature it produces counted. */
+function countSignatures(account: PrivateKeyAccount): PrivateKeyAccount {
+  const counted: Record<string, unknown> = { ...account };
+  for (const method of SIGNING_METHODS) {
+    const sign = account[method] as (...args: unknown[]) => Promise<unknown>;
+    counted[method] = async (...args: unknown[]) => {
+      const signature = await sign(...args);
+      _signatures += 1;
+      return signature;
+    };
+  }
+  return counted as PrivateKeyAccount;
+}
+
 /** The local EOA account (BlockRun session key) used as the Polymarket signer. */
 export function getPolymarketAccount(): PrivateKeyAccount {
   if (!_account) {
-    _account = privateKeyToAccount(getOrCreateWalletKey());
+    _account = countSignatures(privateKeyToAccount(getOrCreateWalletKey()));
   }
   return _account;
+}
+
+/**
+ * How many signatures the Polymarket key has produced in this process. The SDKs
+ * sign and send inside one call, so this is how a caller tells a failure before
+ * signing (nothing of the user's exists to be executed) from one after it. It is
+ * one count for the process: a concurrent signature can only make a failure look
+ * later than it was, never earlier.
+ */
+export function polymarketSignatureCount(): number {
+  return _signatures;
 }
 
 /**

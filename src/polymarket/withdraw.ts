@@ -12,7 +12,16 @@
 //      sends it to recipientAddr on Base. Instant, no Polymarket fee (minor
 //      swap slippage may apply).
 import axios from "axios";
-import { encodeFunctionData, formatUnits, http, createWalletClient, type Hex } from "viem";
+import {
+  BaseError,
+  encodeFunctionData,
+  formatUnits,
+  http,
+  createWalletClient,
+  HttpRequestError,
+  RpcRequestError,
+  type Hex,
+} from "viem";
 import { polygon } from "viem/chains";
 import {
   BASE_CHAIN_ID,
@@ -31,7 +40,13 @@ import { mapClobError } from "./orders.js";
 import { getFundsAddress } from "./positions.js";
 import { submitWalletBatch, type SubmittedWalletBatch } from "./relayer.js";
 import { getPublicClient } from "./setup.js";
-import { signUnderSpendPolicy, type PolymarketSpendDeps } from "./spend-policy.js";
+import {
+  isClientErrorStatus,
+  signUnderSpendPolicy,
+  submitSigned,
+  SubmitOutcomeUnknownError,
+  type PolymarketSpendDeps,
+} from "./spend-policy.js";
 import { usdToBaseUnits } from "./units.js";
 
 async function rawPusdBalance(owner: Hex): Promise<bigint> {
@@ -41,6 +56,30 @@ async function rawPusdBalance(owner: Hex): Promise<bigint> {
     functionName: "balanceOf",
     args: [owner],
   });
+}
+
+/**
+ * Whether the Polygon node answered the broadcast with a refusal: a JSON-RPC error
+ * (insufficient gas, bad nonce…) or an HTTP 4xx. A timeout, a dropped connection
+ * or a 5xx says nothing about whether the transaction reached the mempool.
+ */
+function nodeRefused(err: unknown): boolean {
+  if (!(err instanceof BaseError)) return false;
+  return (
+    err.walk(
+      (e) =>
+        e instanceof RpcRequestError ||
+        (e instanceof HttpRequestError && isClientErrorStatus(e.status)),
+    ) !== null
+  );
+}
+
+/** What to tell the caller once a withdrawal is counted without being confirmed. */
+function countedAdvice(owner: string): string[] {
+  return [
+    `The signed transfer had already been submitted, so it is counted against any spend limits you have set, whether or not it went through.`,
+    `Do not retry blindly: check GET ${BRIDGE_API_HOST}/status/${owner} and the wallet's pUSD balance first.`,
+  ];
 }
 
 interface WithdrawInput {
@@ -179,12 +218,12 @@ export async function withdrawFunds(
           chain: polygon,
           transport: http(POLYGON_RPC_URLS[0]),
         });
-        const hash = await wallet.sendTransaction({
-          to: PUSD_COLLATERAL as Hex,
-          data,
-          chain: polygon,
-          account,
-        });
+        const hash = await submitSigned(
+          () =>
+            wallet.sendTransaction({ to: PUSD_COLLATERAL as Hex, data, chain: polygon, account }),
+          nodeRefused,
+          `Withdraw: the Polygon node did not confirm receiving the signed transfer, so it may still be mined.`,
+        );
         return {
           wait: async () => {
             await getPublicClient().waitForTransactionReceipt({ hash });
@@ -201,11 +240,7 @@ export async function withdrawFunds(
       ({ transactionHash: txHash } = await submitted.wait());
     } catch (err) {
       return {
-        text: [
-          (await mapClobError(err)).trim(),
-          `The signed transfer had already been submitted, so it is counted against any spend limits you have set, whether or not it went through.`,
-          `Do not retry blindly: check GET ${BRIDGE_API_HOST}/status/${owner} and the wallet's pUSD balance first.`,
-        ].join("\n"),
+        text: [(await mapClobError(err)).trim(), ...countedAdvice(owner)].join("\n"),
         isError: true,
       };
     }
@@ -229,6 +264,9 @@ export async function withdrawFunds(
       },
     };
   } catch (err) {
+    if (err instanceof SubmitOutcomeUnknownError) {
+      return { text: [err.message, ...countedAdvice(owner)].join("\n"), isError: true };
+    }
     return { text: await mapClobError(err), isError: true };
   }
 }

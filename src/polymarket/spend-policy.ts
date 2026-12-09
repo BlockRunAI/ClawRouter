@@ -26,6 +26,7 @@ import {
   SpendControl,
   type QuotedRequirements,
 } from "../spend-control.js";
+import { polymarketSignatureCount } from "./client.js";
 
 export interface PolymarketSpendDeps {
   /** Default: the process-wide policy at ~/.openclaw/blockrun/spending.json. Inject in tests. */
@@ -47,10 +48,49 @@ export function usdToMicros(usd: number): string {
 }
 
 /**
+ * A signed request was sent and nothing says whether the other side took it: the
+ * reply was lost, timed out, or was a server error. What was signed can still be
+ * executed, so the spend stays counted and the caller must check before retrying.
+ */
+export class SubmitOutcomeUnknownError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "SubmitOutcomeUnknownError";
+  }
+}
+
+/**
+ * Run an SDK call that signs with the Polymarket key and sends the result in one
+ * step, and sort out its failures. A failure with nothing signed, or one `refused`
+ * recognises as the other side's explicit refusal, is rethrown as it is. Any other
+ * failure after signing becomes SubmitOutcomeUnknownError carrying `unknownMessage`.
+ */
+export async function submitSigned<T>(
+  send: () => Promise<T>,
+  refused: (err: unknown) => boolean,
+  unknownMessage: string,
+): Promise<T> {
+  const signedBefore = polymarketSignatureCount();
+  try {
+    return await send();
+  } catch (err) {
+    if (polymarketSignatureCount() === signedBefore || refused(err)) throw err;
+    throw new SubmitOutcomeUnknownError(unknownMessage, { cause: err });
+  }
+}
+
+/** A 4xx: the other side answered, and the answer was no. */
+export function isClientErrorStatus(status: unknown): boolean {
+  return typeof status === "number" && status >= 400 && status < 500;
+}
+
+/**
  * Run `sign` only if policy allows the counterparty and amount. Throws
  * SpendPolicyError before `sign` is called when refused; settles the
  * reservation once `sign` resolves (signed = spend, as in the x402 hook) and
  * releases it if `sign` throws so a failed submit does not consume budget.
+ * The exception is SubmitOutcomeUnknownError, which settles: the signed request
+ * may have been taken.
  */
 export async function signUnderSpendPolicy<T>(
   deps: PolymarketSpendDeps | undefined,
@@ -65,7 +105,13 @@ export async function signUnderSpendPolicy<T>(
     if (reservation !== undefined) control.settleReservation(reservation, { action });
     return signed;
   } catch (err) {
-    if (reservation !== undefined) control.releaseReservation(reservation);
+    if (reservation !== undefined) {
+      if (err instanceof SubmitOutcomeUnknownError) {
+        control.settleReservation(reservation, { action });
+      } else {
+        control.releaseReservation(reservation);
+      }
+    }
     throw err;
   }
 }
