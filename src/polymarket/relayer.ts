@@ -19,7 +19,7 @@ import { getPolymarketAccount } from "./client.js";
 import { CLOB_HOST, POLYGON_CHAIN_ID, POLYGON_RPC_URLS, RELAYER_URL } from "./constants.js";
 import { loadBuilderCreds, loadL2Creds, saveBuilderCreds, saveL2Creds } from "./creds.js";
 import { deriveApiCreds } from "./l1-auth-1271.js";
-import { isClientErrorStatus, submitSigned } from "./spend-policy.js";
+import { isRefusalStatus, submitSigned } from "./spend-policy.js";
 
 export type { DepositWalletCall };
 
@@ -155,7 +155,7 @@ export async function deployDepositWallet(): Promise<{ transactionHash?: string 
 function relayerRefused(err: unknown): boolean {
   try {
     const failure = JSON.parse((err as Error).message) as { error?: unknown; status?: unknown };
-    return failure.error === "request error" && isClientErrorStatus(failure.status);
+    return failure.error === "request error" && isRefusalStatus(failure.status);
   } catch {
     return false;
   }

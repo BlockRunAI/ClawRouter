@@ -29,7 +29,7 @@ import {
 import { invalidateL2Creds } from "./creds.js";
 import { SpendPolicyError } from "../spend-control.js";
 import {
-  isClientErrorStatus,
+  isRefusalStatus,
   signUnderSpendPolicy,
   submitSigned,
   SubmitOutcomeUnknownError,
@@ -538,7 +538,7 @@ export async function executeTrade(
                     options,
                     orderKind === "FAK" ? OrderType.FAK : OrderType.FOK,
                   ),
-            (err) => err instanceof ApiError && isClientErrorStatus(err.status),
+            (err) => err instanceof ApiError && isRefusalStatus(err.status),
             `The CLOB did not confirm receiving the signed order, so it may be live.`,
           )) as ClobOrderResponse;
           // The order is placed unless the CLOB explicitly says success:false (or

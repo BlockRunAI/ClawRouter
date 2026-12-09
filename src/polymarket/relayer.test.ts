@@ -107,6 +107,8 @@ describe("submitWalletBatch", () => {
   it.each([
     ["never answers", noAnswer()],
     ["answers with a server error", answered(502)],
+    ["answers that the request timed out", answered(408)],
+    ["answers with a conflict", answered(409)],
   ])("reports an unknown outcome when the relayer %s the signed batch", async (_name, err) => {
     h.execute.mockImplementationOnce(async () => {
       await signBatch();

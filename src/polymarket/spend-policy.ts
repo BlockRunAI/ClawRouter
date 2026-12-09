@@ -80,9 +80,15 @@ export async function submitSigned<T>(
   }
 }
 
-/** A 4xx: the other side answered, and the answer was no. */
-export function isClientErrorStatus(status: unknown): boolean {
-  return typeof status === "number" && status >= 400 && status < 500;
+/**
+ * An HTTP status that proves the request was turned down: a 4xx, except the two
+ * that leave it open. 408 is a timeout, which a proxy can return after passing
+ * the request on, and 409 can be the echo of a submit that was already taken.
+ */
+export function isRefusalStatus(status: unknown): boolean {
+  return (
+    typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 409
+  );
 }
 
 /**

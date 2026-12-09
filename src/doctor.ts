@@ -734,7 +734,11 @@ export async function analyzeWithApiKey(
       messages: doctorMessages(diagnostics, userQuestion),
       max_tokens: DOCTOR_MAX_TOKENS,
     });
-    const estimateMicros = estimateAmount(modelConfig.id, body.length, DOCTOR_MAX_TOKENS);
+    const estimateMicros = estimateAmount(
+      modelConfig.id,
+      Buffer.byteLength(body),
+      DOCTOR_MAX_TOKENS,
+    );
     const keyFetch = createDoctorKeyFetch({ estimateUsd: Number(estimateMicros ?? 0) / 1_000_000 });
     const response = await keyFetch(`${BLOCKRUN_API_KEY_API}/v1/chat/completions`, {
       method: "POST",

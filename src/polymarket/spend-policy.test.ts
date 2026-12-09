@@ -221,6 +221,7 @@ describe("executeTrade consults spend policy before signing the order", () => {
     it.each([
       ["never answers", new ApiError("Network Error")],
       ["answers with a server error", new ApiError("Service Unavailable", 503)],
+      ["answers that the request timed out", new ApiError("Request Timeout", 408)],
     ])("stays counted when the CLOB %s", async (_name, err) => {
       const control = inMemoryControl();
       control.setLimit("session", 5); // exactly one $5 order's worth

@@ -48,7 +48,7 @@ import { getFundsAddress } from "./positions.js";
 import { submitWalletBatch, type SubmittedWalletBatch } from "./relayer.js";
 import { getPublicClient } from "./setup.js";
 import {
-  isClientErrorStatus,
+  isRefusalStatus,
   signUnderSpendPolicy,
   submitSigned,
   SubmitOutcomeUnknownError,
@@ -91,7 +91,7 @@ function nodeRefused(err: unknown): boolean {
         REJECTED_ON_VALIDATION.some((rejection) => e instanceof rejection) ||
         // viem files "already known" under this name too.
         (e instanceof NonceTooLowError && /nonce too low/i.test(e.details)) ||
-        (e instanceof HttpRequestError && isClientErrorStatus(e.status)),
+        (e instanceof HttpRequestError && isRefusalStatus(e.status)),
     ) !== null
   );
 }

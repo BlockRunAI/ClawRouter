@@ -5,6 +5,7 @@ import { generatePrivateKey } from "viem/accounts";
 import { wrapFetchWithPayment } from "@x402/fetch";
 
 import { analyzeWithApiKey, createDoctorKeyFetch, createDoctorX402Client } from "./doctor.js";
+import { estimateAmount } from "./proxy.js";
 import {
   SpendControl,
   InMemorySpendControlStorage,
@@ -210,6 +211,21 @@ describe("doctor's analysis call with an API key", () => {
 
     expect(gateway).not.toHaveBeenCalled();
     expect(printed.join("\n")).toMatch(/refused by your spend policy/i);
+  });
+
+  it("prices the request by its bytes, as the proxy does", async () => {
+    // Three bytes a character: priced by characters this would pass the limit.
+    const question = "测".repeat(20_000);
+    const model = "anthropic/claude-sonnet-5.5";
+    const byChars = Number(estimateAmount(model, question.length, 1000));
+    const byBytes = Number(estimateAmount(model, Buffer.byteLength(question), 1000));
+    const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
+    control.setLimit("perRequest", (byChars + byBytes) / 2 / 1_000_000);
+    setSharedSpendControl(control);
+
+    await analyzeWithApiKey(diagnostics, question, "sonnet");
+
+    expect(gateway).not.toHaveBeenCalled();
   });
 
   it("goes to the gateway and is counted when the limits allow it", async () => {

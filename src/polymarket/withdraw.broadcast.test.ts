@@ -142,6 +142,7 @@ describe("a direct withdrawal against a real node", () => {
     ["fails internally", (rpc) => rpcError(rpc, -32603, "Internal error")],
     ["reports its own upstream timed out", (rpc) => rpcError(rpc, -32000, "request timed out")],
     ["answers 502", () => ({ http: 502, body: "bad gateway" })],
+    ["answers 408", () => ({ http: 408, body: { message: "request timeout" } })],
     ["answers 500 around a JSON-RPC error", (rpc) => rpcError(rpc, -32000, "already known", 500)],
   ])("stays counted when the node %s", async (_name, reply) => {
     onBroadcast = reply;
