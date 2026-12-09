@@ -24,7 +24,9 @@
  * The payee is deliberately NOT pinned here: BlockRun settles to several
  * treasuries per chain and adds them server-side, so a pinned list would break
  * every installed copy the day one is added. Operators who want that guarantee
- * have `allowedPayees`.
+ * have `allowedPayees`. What rule 1 does keep is that there is ONE payee: an
+ * offer that splits its amount across further recipients is not payable, since
+ * those lists are only ever shown `payTo`.
  *
  * Leaf module (no imports from proxy.ts) so proxy, api-key, doctor and the
  * Solana batch payer can all share it.
@@ -72,12 +74,29 @@ function hasBoundedLifetime(req: PaymentTerms): boolean {
 }
 
 /**
- * True when a requirement asks for USDC on a chain BlockRun settles on, with a
- * validity window of at most MAX_AUTHORIZATION_SECONDS.
+ * True when a requirement names recipients besides `payTo`. Since 2.33 the
+ * @x402/svm exact client signs `extra.splits`: up to eight further payees, each
+ * taking a share of the amount out of what `payTo` would have received. The
+ * total is unchanged, so the amount windows still hold, but `allowedPayees` and
+ * `blockedPayees` are checked against `payTo` alone: a split recipient would be
+ * paid without the policy ever seeing it. No BlockRun gateway sends splits.
+ * Absent, null and an empty list all mean "none", as they do to the signer.
+ */
+function namesSplitRecipients(req: PaymentTerms): boolean {
+  if (!req.extra || typeof req.extra !== "object") return false;
+  const splits = (req.extra as { splits?: unknown }).splits;
+  if (splits === undefined || splits === null) return false;
+  return !(Array.isArray(splits) && splits.length === 0);
+}
+
+/**
+ * True when a requirement asks for USDC on a chain BlockRun settles on, paid to
+ * its one payee, with a validity window of at most MAX_AUTHORIZATION_SECONDS.
  */
 export function isPayableTerms(req: PaymentTerms): boolean {
   if (typeof req.network !== "string" || typeof req.asset !== "string") return false;
   if (!hasBoundedLifetime(req)) return false;
+  if (namesSplitRecipients(req)) return false;
   const usdc = USDC_BY_NETWORK[req.network];
   if (usdc === undefined) return false;
   if (EVM_ADDRESS.test(req.asset)) {
@@ -102,12 +121,16 @@ export class PaymentTermsError extends Error {
     const clip = (v: unknown) => String(v).slice(0, 64);
     const asked = offers
       .slice(0, 4)
-      .map((o) => `${clip(o.asset)} on ${clip(o.network)}`)
+      .map(
+        (o) =>
+          `${clip(o.asset)} on ${clip(o.network)}` +
+          (namesSplitRecipients(o) ? " split across several recipients" : ""),
+      )
       .join(", ");
     super(
       `ClawRouter refused to sign: the 402 asks for ${asked || "nothing it can read"}. ` +
-        "ClawRouter only pays USDC on Base, Arc or Solana, with an authorization valid " +
-        `for at most ${MAX_AUTHORIZATION_SECONDS / 60} minutes. Nothing was signed.`,
+        "ClawRouter only pays USDC on Base, Arc or Solana, to a single payee, with an " +
+        `authorization valid for at most ${MAX_AUTHORIZATION_SECONDS / 60} minutes. Nothing was signed.`,
     );
     this.name = "PaymentTermsError";
   }
