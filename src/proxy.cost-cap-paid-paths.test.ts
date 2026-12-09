@@ -54,7 +54,8 @@ beforeAll(async () => {
       }
       const isCatalog = url.startsWith("/v1/models");
       const isFree = model === FREE_UPSTREAM || model?.startsWith("nvidia/") === true;
-      const isAccountRead = req.method === "GET" && url.startsWith("/v1/usage");
+      const isAccountRead =
+        req.method === "GET" && /^\/v1\/(?:usage|voice\/call\/[\w-]+)$/.test(url);
       const signed = Boolean(req.headers["payment-signature"] || req.headers["x-payment"]);
       const withKey = Boolean(req.headers.authorization);
 
@@ -246,6 +247,14 @@ describe("maxCostPerRun of 0", () => {
   it("still lets the key rail read account data", async () => {
     const p = await proxy("key", 0);
     const res = await fetch(`${p.baseUrl}/v1/usage`);
+    expect(res.status).toBe(200);
+    expect(billed).toEqual([]);
+  });
+
+  it("lets the key rail check on a voice call, but not place one", async () => {
+    const p = await proxy("key", 0);
+    await expectRefused(await post(p, "/v1/voice/call", { to: "+14155550100", task: "hi" }));
+    const res = await fetch(`${p.baseUrl}/v1/voice/call/call_abc123`);
     expect(res.status).toBe(200);
     expect(billed).toEqual([]);
   });

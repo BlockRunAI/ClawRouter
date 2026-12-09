@@ -19,6 +19,11 @@ import { base } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { deriveAllKeys } from "./wallet.js";
 import { createPayFetchWithPreAuth } from "./payment-preauth.js";
+import {
+  InMemorySpendControlStorage,
+  SpendControl,
+  registerSpendPolicyHook,
+} from "./spend-control.js";
 
 const MNEMONIC =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
@@ -303,6 +308,44 @@ describe("payment pre-auth — per-request pricing safety", () => {
     // clean unpaid request + paid retry is correct and charges exactly once.
     expect(gw.calls.map((c) => c.paid)).toEqual([false, true]);
     spy.mockRestore();
+  });
+
+  it("counts every payment when two requests sign the same cached terms at once", async () => {
+    // The spend hook finds a payment's budget hold by the identity of the terms
+    // object it signs. Two requests reusing one cache entry used to hand the
+    // hook the same object, so the second hold replaced the first: one payment
+    // was recorded, the other settled at the gateway uncounted.
+    const gw = fakeGateway();
+    const client = testClient();
+    const control = new SpendControl({ storage: new InMemorySpendControlStorage() });
+    control.setLimit("hourly", 1);
+    registerSpendPolicyHook(client, control);
+    const pay = createPayFetchWithPreAuth(gw.fn, client, undefined, {
+      estimateAmount: () => "1000",
+    });
+
+    await pay(URL, { method: "POST", body: body() }); // 402 then pay: seeds the cache
+    expect(control.getStatus().calls).toBe(1);
+    gw.calls.length = 0;
+
+    // Registered after the spend hook, so it runs once a payment holds its
+    // budget. Parking both there makes the overlap certain instead of timed.
+    let holding = 0;
+    let open!: () => void;
+    const bothHolding = new Promise<void>((resolve) => (open = resolve));
+    client.onBeforePaymentCreation(async () => {
+      if (++holding === 2) open();
+      await bothHolding;
+    });
+
+    await Promise.all([
+      pay(URL, { method: "POST", body: body() }),
+      pay(URL, { method: "POST", body: body() }),
+    ]);
+
+    expect(gw.calls.map((c) => c.paid)).toEqual([true, true]); // both rode the cache
+    expect(control.getStatus().calls).toBe(3);
+    expect(control.getSpending("hourly")).toBeCloseTo(0.003, 9);
   });
 
   it("hands every send the caller's own signal, so an abort survives GC of the Request", async () => {

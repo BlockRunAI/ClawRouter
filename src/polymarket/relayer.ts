@@ -146,26 +146,52 @@ export async function deployDepositWallet(): Promise<{ transactionHash?: string 
   return { transactionHash: confirmed.transactionHash };
 }
 
+/** A WALLET batch the relayer has accepted; `wait` resolves once it confirms. */
+export type SubmittedWalletBatch = {
+  wait: () => Promise<{ transactionHash?: string }>;
+};
+
 /**
- * Execute a signed WALLET batch from the deposit wallet (approvals, redeem…).
- * The SDK fetches the nonce, EIP-712-signs the Batch with the local key, and
- * submits; we wait for confirmation.
+ * Sign a WALLET batch from the deposit wallet and hand it to the relayer,
+ * without waiting for it to confirm. The SDK fetches the nonce, EIP-712-signs
+ * the Batch with the local key, and submits.
+ *
+ * Resolving means the relayer holds a signed batch it can execute whether or
+ * not this process ever sees it confirm, so a caller that accounts for what
+ * the batch moves must do it here and wait afterwards. `wait` throws when the
+ * batch failed or did not confirm in time.
+ */
+export async function submitWalletBatch(
+  calls: DepositWalletCall[],
+  depositWallet: string,
+  description: string,
+): Promise<SubmittedWalletBatch> {
+  const deadline = String(Math.floor(Date.now() / 1000) + 300);
+  const response = await (
+    await getRelayClient()
+  ).executeDepositWalletBatch(calls, depositWallet, deadline);
+  return {
+    wait: async () => {
+      const confirmed = await response.wait();
+      if (!confirmed) {
+        throw new Error(
+          `${description}: relayer batch did not confirm (tx ${response.transactionID}). ` +
+            `Re-run action:"setup" to check state and retry.`,
+        );
+      }
+      return { transactionHash: confirmed.transactionHash };
+    },
+  };
+}
+
+/**
+ * Execute a signed WALLET batch from the deposit wallet (approvals, redeem…)
+ * and wait for confirmation.
  */
 export async function sendWalletBatch(
   calls: DepositWalletCall[],
   depositWallet: string,
   description: string,
 ): Promise<{ transactionHash?: string }> {
-  const deadline = String(Math.floor(Date.now() / 1000) + 300);
-  const response = await (
-    await getRelayClient()
-  ).executeDepositWalletBatch(calls, depositWallet, deadline);
-  const confirmed = await response.wait();
-  if (!confirmed) {
-    throw new Error(
-      `${description}: relayer batch did not confirm (tx ${response.transactionID}). ` +
-        `Re-run action:"setup" to check state and retry.`,
-    );
-  }
-  return { transactionHash: confirmed.transactionHash };
+  return (await submitWalletBatch(calls, depositWallet, description)).wait();
 }

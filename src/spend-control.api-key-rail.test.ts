@@ -19,6 +19,7 @@ import {
   InMemorySpendControlStorage,
   SpendControl,
   SpendPolicyError,
+  UnreadableSpendPolicyError,
   withSpendPolicy,
 } from "./spend-control.js";
 
@@ -186,5 +187,68 @@ describe("withSpendPolicy on the API-key rail", () => {
         publishOnce(0.001),
       )("https://api.blockrun.ai/v1/chat/completions"),
     ).rejects.toThrow(/unreadable/i);
+  });
+
+  describe("when spending.json could not be read at startup", () => {
+    // What a real failed load leaves behind: a refusal reason and NO limits in
+    // memory. "No amount window configured" must not be read off that state.
+    function unreadableControl(): SpendControl {
+      class UnreadableStorage extends InMemorySpendControlStorage {
+        override load(): never {
+          throw new UnreadableSpendPolicyError(new Error("EACCES: permission denied"));
+        }
+      }
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      const c = new SpendControl({ storage: new UnreadableStorage() });
+      errors.mockRestore();
+      expect(c.getPolicyFileError()).toBeDefined();
+      expect(c.hasAmountLimits()).toBe(false);
+      return c;
+    }
+
+    it("refuses a billable call instead of passing it through uncapped", async () => {
+      const inner = vi.fn(async () => ok());
+
+      await expect(
+        withSpendPolicy(
+          inner,
+          unreadableControl(),
+          publishOnce(0.2),
+        )("https://api.blockrun.ai/v1/chat/completions"),
+      ).rejects.toThrow(/unreadable/i);
+      expect(inner).not.toHaveBeenCalled();
+    });
+
+    it("refuses a call published at $0 unless the caller proves it cannot bill", async () => {
+      // An unpriced partner route and a free model both publish 0, and only
+      // one of them is free: the amount alone cannot tell them apart.
+      const inner = vi.fn(async () => ok());
+      const c = unreadableControl();
+      const cannotBill = (input: RequestInfo | URL) => String(input).endsWith("/free");
+
+      await expect(
+        withSpendPolicy(inner, c, publishOnce(0), cannotBill)("https://api.blockrun.ai/v1/paid"),
+      ).rejects.toThrow(/unreadable/i);
+      expect(inner).not.toHaveBeenCalled();
+
+      await withSpendPolicy(
+        inner,
+        c,
+        publishOnce(0),
+        cannotBill,
+      )("https://api.blockrun.ai/v1/free");
+      expect(inner).toHaveBeenCalledOnce();
+    });
+
+    it("still passes an unpublished dispatch, the poll of a job already counted", async () => {
+      const inner = vi.fn(async () => ok());
+
+      await withSpendPolicy(
+        inner,
+        unreadableControl(),
+        () => undefined,
+      )("https://api.blockrun.ai/v1/videos/x");
+      expect(inner).toHaveBeenCalledOnce();
+    });
   });
 });
