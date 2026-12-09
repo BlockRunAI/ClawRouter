@@ -318,6 +318,35 @@ describe("a positive maxCostPerRun", () => {
     expect(billed).toHaveLength(1);
   });
 
+  it.each(["strict", "graceful"] as const)(
+    "prices a /v1/messages name as the gateway resolves it, not as the local alias does (%s)",
+    async (mode) => {
+      // `deepseek-v4-pro` is shorthand for a free model here. The gateway finds the
+      // paid deepseek/deepseek-v4-pro by its bare name, and 60k output tokens of
+      // that cost far more than a cent.
+      const p = await proxy("key", 0.01, mode);
+      const res = await post(p, "/v1/messages", {
+        model: "deepseek-v4-pro",
+        max_tokens: 60_000,
+        messages: user("hi"),
+      });
+      expect(res.status).toBe(429);
+      expect(billed).toEqual([]);
+    },
+  );
+
+  it("still prices a shorthand no catalog id ends with through the local alias", async () => {
+    // Nothing ends in "/sonnet", so the alias is all there is to go on.
+    const p = await proxy("key", 0.01, "strict");
+    const res = await post(p, "/v1/messages", {
+      model: "sonnet",
+      max_tokens: 60_000,
+      messages: user("hi"),
+    });
+    expect(res.status).toBe(429);
+    expect(billed).toEqual([]);
+  });
+
   it("leaves routes outside chat and /v1/messages uncapped, as documented", async () => {
     const p = await proxy("wallet", 0.0001);
     const res = await post(p, "/v1/audio/speech", {

@@ -2770,6 +2770,33 @@ function refuseOverCostCap(res: ServerResponse, err: unknown): boolean {
 }
 
 /**
+ * What a model name costs when the gateway resolves it, as on /v1/messages, which
+ * forwards the body as sent, in USDC micros. The gateway takes a catalog id, or a
+ * bare name that an id ends with. A local alias can point the same name at something
+ * cheaper (`deepseek-v4-pro` is shorthand for a free model here and a paid one
+ * there), so it is asked only when no catalog row matches. Of several matching rows,
+ * the dearest.
+ */
+function estimateForwardedModel(
+  model: string,
+  bodyLength: number,
+  maxTokens: number,
+  models: ModelCatalogView["models"],
+): bigint | undefined {
+  const byId = new Map(models.map((m) => [m.id, m]));
+  const name = model.trim().toLowerCase();
+  let dearest: bigint | undefined;
+  for (const { id } of models) {
+    if (id !== name && !id.endsWith(`/${name}`)) continue;
+    const micros = parseMicros(estimateAmount(id, bodyLength, maxTokens, byId));
+    if (micros !== undefined && (dearest === undefined || micros > dearest)) dearest = micros;
+  }
+  return (
+    dearest ?? parseMicros(estimateAmount(resolveModelAlias(model), bodyLength, maxTokens, byId))
+  );
+}
+
+/**
  * A positive cap on /v1/messages. That route forwards the body as sent, so it can't
  * downgrade: every paid call follows the chat path's rule for a pinned model, and a
  * call the budget can't cover is refused. It shares the chat path's session budget.
@@ -2823,16 +2850,10 @@ function capMessagesRequest(
     return { recordSuccess: () => {} };
   }
 
-  const estimate = parseMicros(
+  const estimate =
     model === undefined
       ? undefined
-      : estimateAmount(
-          resolveModelAlias(model),
-          body.length,
-          resolveMaxTokens(parsed),
-          new Map(cap.models.map((m) => [m.id, m])),
-        ),
-  );
+      : estimateForwardedModel(model, body.length, resolveMaxTokens(parsed), cap.models);
 
   let spend: SessionSpend;
   if (cap.mode === "strict") {

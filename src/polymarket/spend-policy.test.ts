@@ -289,6 +289,13 @@ describe("withdrawFunds counts a transfer once it is handed over", () => {
     expect(r.text).toMatch(/counted against any spend limits/i);
     expect(r.text).toMatch(/do not retry blindly/i);
     expect(h.submitWalletBatch).toHaveBeenCalledTimes(1);
+    // No "re-run to retry" hint from the relayer: this path gives its own advice.
+    expect(h.submitWalletBatch).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      "Withdraw",
+      "",
+    );
     expect(control.getSpending("daily")).toBe(3);
     // The rest of the window is all a second withdrawal may take.
     expect(control.checkAmount(3).allowed).toBe(false);
