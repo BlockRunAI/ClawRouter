@@ -2770,6 +2770,16 @@ function refuseOverCostCap(res: ServerResponse, err: unknown): boolean {
 }
 
 /**
+ * A Claude model name in the catalog's spelling. Anthropic's own API writes the
+ * version with a dash and may add a release date, and the gateway serves those
+ * names: `claude-sonnet-4-5-20250929` is the catalog's `claude-sonnet-4.5`.
+ */
+function catalogSpelling(name: string): string {
+  if (!/(^|\/)claude-/.test(name)) return name;
+  return name.replace(/-\d{8}$/, "").replace(/(claude-[a-z]+-\d+)-(\d+)$/, "$1.$2");
+}
+
+/**
  * What a model name costs when the gateway resolves it, as on /v1/messages, which
  * forwards the body as sent, in USDC micros. The gateway takes a catalog id, or a
  * bare name that an id ends with. A local alias can point the same name at something
@@ -2784,7 +2794,7 @@ function estimateForwardedModel(
   models: ModelCatalogView["models"],
 ): bigint | undefined {
   const byId = new Map(models.map((m) => [m.id, m]));
-  const name = model.trim().toLowerCase();
+  const name = catalogSpelling(model.trim().toLowerCase());
   let dearest: bigint | undefined;
   for (const { id } of models) {
     if (id !== name && !id.endsWith(`/${name}`)) continue;
@@ -5438,6 +5448,11 @@ type ModelRequestResult = {
    * may pay this request again: no retry, no fallback model, no timeout path.
    */
   paymentInDoubt?: boolean;
+  /**
+   * The gateway took the payment for this attempt and then failed to serve it,
+   * and said so. The same finality as `paymentInDoubt`: the call is paid for.
+   */
+  chargedUpstream?: boolean;
 };
 
 /**
@@ -5480,6 +5495,26 @@ function isDegenerateCompletion(bodyBuf: Buffer): boolean {
  * Attempt a request with a specific model.
  * Returns the response or error details for fallback decision.
  */
+/**
+ * Whether a failed response says the payment for it was taken all the same. The
+ * gateway can settle before the model answers; if the model then fails it answers
+ * with `payment_status: "charged"` and books a refund.
+ */
+function gatewaySaysCharged(errorBody: string): boolean {
+  try {
+    return (JSON.parse(errorBody) as { payment_status?: unknown })?.payment_status === "charged";
+  } catch {
+    return false;
+  }
+}
+
+/** Nothing may pay for this request again after such an attempt. */
+function endsPaidRequest(result: ModelRequestResult): string | undefined {
+  if (result.chargedUpstream) return "charged_upstream";
+  if (result.paymentInDoubt) return "payment_in_doubt";
+  return undefined;
+}
+
 async function tryModelRequest(
   upstreamUrl: string,
   method: string,
@@ -5558,6 +5593,17 @@ async function tryModelRequest(
       // Clone response to read body without consuming it
       const errorBodyChunks = await readBodyWithTimeout(response.body, ERROR_BODY_READ_TIMEOUT_MS);
       const errorBody = Buffer.concat(errorBodyChunks).toString();
+      if (paid && gatewaySaysCharged(errorBody)) {
+        return {
+          success: false,
+          errorBody,
+          errorStatus: response.status,
+          isProviderError: false,
+          errorCategory: "payment_error",
+          upstreamRequestId: blockrunRequestId(response),
+          chargedUpstream: true,
+        };
+      }
       const category = categorizeError(response.status, errorBody);
 
       return {
@@ -7772,7 +7818,8 @@ async function proxyRequest(
       // deadline, which would report a generic timeout and drop the dedup
       // entry so an identical retry could pay again. A client that left still
       // gets the disconnect cleanup below.
-      if (result.paymentInDoubt && !clientDisconnected()) {
+      const paidReason = endsPaidRequest(result);
+      if (paidReason && !clientDisconnected()) {
         lastError = {
           body: result.errorBody || "payment outcome unknown",
           status: result.errorStatus || 502,
@@ -7780,7 +7827,7 @@ async function proxyRequest(
         };
         failedAttempts.push({
           model: tryModel,
-          reason: "payment_in_doubt",
+          reason: paidReason,
           status: lastError.status,
         });
         break;
@@ -7940,7 +7987,8 @@ async function proxyRequest(
             retryResult,
             !retryResult.success && retryController.signal.aborted,
           );
-          if (retryResult.paymentInDoubt) {
+          const retryPaidReason = endsPaidRequest(retryResult);
+          if (retryPaidReason) {
             lastError = {
               body: retryResult.errorBody || "payment outcome unknown",
               status: retryResult.errorStatus || 502,
@@ -7948,7 +7996,7 @@ async function proxyRequest(
             };
             failedAttempts.push({
               model: tryModel,
-              reason: "payment_in_doubt (retry)",
+              reason: `${retryPaidReason} (retry)`,
               status: lastError.status,
             });
             break;
@@ -8036,7 +8084,8 @@ async function proxyRequest(
                 retryResult,
                 !retryResult.success && retryController.signal.aborted,
               );
-              if (retryResult.paymentInDoubt) {
+              const retryPaidReason = endsPaidRequest(retryResult);
+              if (retryPaidReason) {
                 lastError = {
                   body: retryResult.errorBody || "payment outcome unknown",
                   status: retryResult.errorStatus || 502,
@@ -8044,7 +8093,7 @@ async function proxyRequest(
                 };
                 failedAttempts.push({
                   model: tryModel,
-                  reason: "payment_in_doubt (retry)",
+                  reason: `${retryPaidReason} (retry)`,
                   status: lastError.status,
                 });
                 break;

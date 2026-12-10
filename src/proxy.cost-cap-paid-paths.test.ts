@@ -335,6 +335,22 @@ describe("a positive maxCostPerRun", () => {
     },
   );
 
+  it.each(["claude-sonnet-4-6", "claude-sonnet-4-5-20250929", "anthropic/claude-fable-5-2"])(
+    "prices Anthropic's own spelling of a model on /v1/messages (%s)",
+    async (model) => {
+      // What an Anthropic SDK sends: a dash in the version, sometimes a date. The
+      // gateway serves these names, so a cap that cannot price them caps nothing.
+      const p = await proxy("key", 0.01, "strict");
+      const res = await post(p, "/v1/messages", {
+        model,
+        max_tokens: 60_000,
+        messages: user("hi"),
+      });
+      expect(res.status).toBe(429);
+      expect(billed).toEqual([]);
+    },
+  );
+
   it("still prices a shorthand no catalog id ends with through the local alias", async () => {
     // Nothing ends in "/sonnet", so the alias is all there is to go on.
     const p = await proxy("key", 0.01, "strict");

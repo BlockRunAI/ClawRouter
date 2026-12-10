@@ -11,6 +11,7 @@
 //     BEFORE the order is signed — see spend-policy.ts. The two notional caps
 //     above remain a separate in-memory ledger.
 import {
+  ApiError,
   OrderType,
   Side,
   type ClobClient,
@@ -27,7 +28,14 @@ import {
 } from "./constants.js";
 import { invalidateL2Creds } from "./creds.js";
 import { SpendPolicyError } from "../spend-control.js";
-import { signUnderSpendPolicy, usdToMicros, type PolymarketSpendDeps } from "./spend-policy.js";
+import {
+  isRefusalStatus,
+  signUnderSpendPolicy,
+  submitSigned,
+  SubmitOutcomeUnknownError,
+  usdToMicros,
+  type PolymarketSpendDeps,
+} from "./spend-policy.js";
 
 // --- Session bet ledger (in-memory; resets with the process) ---
 const ledger = {
@@ -500,31 +508,39 @@ export async function executeTrade(
       let r: ClobOrderResponse;
       try {
         r = await signUnderSpendPolicy(deps, policyQuote, "polymarket order", async () => {
-          const res = (await (isLimit
-            ? clob.createAndPostOrder(
-                {
-                  tokenID: token.tokenId,
-                  price: price as number,
-                  size: size as number,
-                  side,
-                  ...(orderKind === "GTD" && input.expires_at
-                    ? { expiration: input.expires_at }
-                    : {}),
-                },
-                options,
-                orderKind === "GTD" ? OrderType.GTD : OrderType.GTC,
-                input.post_only ?? false,
-              )
-            : clob.createAndPostMarketOrder(
-                {
-                  tokenID: token.tokenId,
-                  amount: input.action === "buy" ? (input.amount_usd as number) : (size as number),
-                  side,
-                  orderType: orderKind === "FAK" ? OrderType.FAK : OrderType.FOK,
-                },
-                options,
-                orderKind === "FAK" ? OrderType.FAK : OrderType.FOK,
-              ))) as ClobOrderResponse;
+          // The SDK signs the order and posts it in one call. A post that got no
+          // answer, or a server error, may have reached the book all the same.
+          const res = (await submitSigned(
+            () =>
+              isLimit
+                ? clob.createAndPostOrder(
+                    {
+                      tokenID: token.tokenId,
+                      price: price as number,
+                      size: size as number,
+                      side,
+                      ...(orderKind === "GTD" && input.expires_at
+                        ? { expiration: input.expires_at }
+                        : {}),
+                    },
+                    options,
+                    orderKind === "GTD" ? OrderType.GTD : OrderType.GTC,
+                    input.post_only ?? false,
+                  )
+                : clob.createAndPostMarketOrder(
+                    {
+                      tokenID: token.tokenId,
+                      amount:
+                        input.action === "buy" ? (input.amount_usd as number) : (size as number),
+                      side,
+                      orderType: orderKind === "FAK" ? OrderType.FAK : OrderType.FOK,
+                    },
+                    options,
+                    orderKind === "FAK" ? OrderType.FAK : OrderType.FOK,
+                  ),
+            (err) => err instanceof ApiError && isRefusalStatus(err.status),
+            `The CLOB did not confirm receiving the signed order, so it may be live.`,
+          )) as ClobOrderResponse;
           // The order is placed unless the CLOB explicitly says success:false (or
           // returns an error with no orderID). A non-empty errorMsg WITH success and
           // an orderID is informational — e.g. status "delayed", "order match delayed
@@ -538,6 +554,17 @@ export async function executeTrade(
           return res;
         });
       } catch (submitErr) {
+        if (submitErr instanceof SubmitOutcomeUnknownError) {
+          // Both ledgers keep the notional: the order may be resting in the book.
+          return {
+            text: [
+              `${submitErr.message}\n${summary}`,
+              `It is counted against any spend limits you have set and against this session's bets, whether or not it was placed.`,
+              `Do not retry blindly: check action:"orders" and action:"positions" first; action:"cancel" removes an order that is live.`,
+            ].join("\n"),
+            isError: true,
+          };
+        }
         releaseBet(notional, input.agent_id);
         throw submitErr;
       }

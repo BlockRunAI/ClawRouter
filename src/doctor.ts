@@ -36,8 +36,14 @@ import {
 } from "./api-key.js";
 import { getSolanaAddress } from "./wallet.js";
 import { getStats } from "./stats.js";
-import { getProxyPort } from "./proxy.js";
-import { getSharedSpendControl, registerSpendPolicyHook, SpendControl } from "./spend-control.js";
+import { estimateAmount, getProxyPort } from "./proxy.js";
+import {
+  getSharedSpendControl,
+  registerSpendPolicyHook,
+  SpendControl,
+  SpendPolicyError,
+  withSpendPolicy,
+} from "./spend-control.js";
 import { VERSION } from "./version.js";
 
 // Types
@@ -503,6 +509,9 @@ function printRestOfDiagnostics(result: DiagnosticResult): void {
 // Model options for doctor command
 type DoctorModel = "sonnet" | "opus";
 
+/** The output budget of doctor's analysis call. */
+const DOCTOR_MAX_TOKENS = 1000;
+
 const DOCTOR_MODELS: Record<DoctorModel, { id: string; name: string; cost: string }> = {
   sonnet: {
     id: "anthropic/claude-sonnet-5.5",
@@ -538,6 +547,26 @@ export function createDoctorX402Client(opts: {
   registerSpendPolicyHook(x402, opts.spendControl ?? getSharedSpendControl());
   registerExactEvmScheme(x402, { signer: evmSigner });
   return x402;
+}
+
+/**
+ * The fetch doctor's API-key call goes through. Nothing is signed on that rail,
+ * so the operator's amount limits are applied here, the way the proxy applies
+ * them to every call it bills to the account: checked against `estimateUsd`
+ * before the call, refused outright while the policy file cannot be read, and
+ * recorded once the call went through.
+ */
+export function createDoctorKeyFetch(opts: {
+  /** What the call is expected to cost; 0 when it cannot be priced locally. */
+  estimateUsd: number;
+  /** Default: the same on-disk policy the proxy reads. Inject in tests. */
+  spendControl?: SpendControl;
+}): typeof fetch {
+  return withSpendPolicy(
+    fetch,
+    opts.spendControl ?? getSharedSpendControl(),
+    () => opts.estimateUsd,
+  ) as typeof fetch;
 }
 
 /**
@@ -653,7 +682,7 @@ async function analyzeWithAI(
         model: modelConfig.id,
         stream: false,
         messages: doctorMessages(diagnostics, userQuestion),
-        max_tokens: 1000,
+        max_tokens: DOCTOR_MAX_TOKENS,
       }),
     });
 
@@ -687,7 +716,7 @@ async function analyzeWithAI(
  * through the payment machinery above would add branches to code whose only
  * job is signing.
  */
-async function analyzeWithApiKey(
+export async function analyzeWithApiKey(
   diagnostics: DiagnosticResult,
   userQuestion: string | undefined,
   model: DoctorModel,
@@ -699,18 +728,25 @@ async function analyzeWithApiKey(
   console.log(`\n📤 Sending to ${modelConfig.name} (${modelConfig.cost})...\n`);
 
   try {
-    const response = await fetch(`${BLOCKRUN_API_KEY_API}/v1/chat/completions`, {
+    const body = JSON.stringify({
+      model: modelConfig.id,
+      stream: false,
+      messages: doctorMessages(diagnostics, userQuestion),
+      max_tokens: DOCTOR_MAX_TOKENS,
+    });
+    const estimateMicros = estimateAmount(
+      modelConfig.id,
+      Buffer.byteLength(body),
+      DOCTOR_MAX_TOKENS,
+    );
+    const keyFetch = createDoctorKeyFetch({ estimateUsd: Number(estimateMicros ?? 0) / 1_000_000 });
+    const response = await keyFetch(`${BLOCKRUN_API_KEY_API}/v1/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         authorization: `Bearer ${resolved.key}`,
       },
-      body: JSON.stringify({
-        model: modelConfig.id,
-        stream: false,
-        messages: doctorMessages(diagnostics, userQuestion),
-        max_tokens: 1000,
-      }),
+      body,
     });
 
     if (!response.ok) {
@@ -736,6 +772,10 @@ async function analyzeWithApiKey(
       console.log("Error: No response from AI");
     }
   } catch (err) {
+    if (err instanceof SpendPolicyError) {
+      console.log(`\nRefused by your spend policy, so nothing was billed: ${err.message}\n`);
+      return;
+    }
     console.log(`\nError calling AI: ${err instanceof Error ? err.message : String(err)}`);
     console.log(`Try again, or check your credit at ${PORTAL_CREDITS_URL}\n`);
   }
