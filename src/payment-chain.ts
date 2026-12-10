@@ -47,6 +47,26 @@ export const PAYMENT_CHAIN_GATEWAYS: Readonly<Record<PaymentChain, string>> = {
   arc: "https://arc.blockrun.ai/api",
 };
 
+/**
+ * How long after a signed chat payment is sent its gateway may settle it
+ * although the model has not answered; undefined where it settles only once the
+ * model has. From then on a failed call is one the user has paid for, and
+ * hanging up does not stop the settle.
+ *
+ * Mirrors the gateways; a mark that is too late here lets a request be paid
+ * twice, so keep these at or below theirs:
+ *   - Solana, any model: a signed payment expires in about a minute, so the
+ *     gateway does not wait for a slow answer (blockrun-sol deferred-settle.ts,
+ *     NONSTREAM_SETTLE_GRACE_MS).
+ *   - Fable 5.2, any chain: a long answer outlives the authorization, so its
+ *     settle is bounded (blockrun early-settle.ts, EARLY_SETTLE_AFTER_MS_DEFAULT;
+ *     blockrun-sol fable52-policy.ts; blockrun-arc early-settle.ts).
+ */
+export function settlesUnansweredAfterMs(chain: PaymentChain, model: string): number | undefined {
+  if (model === "anthropic/claude-fable-5.2") return 45_000;
+  return chain === "solana" ? 10_000 : undefined;
+}
+
 /** Arc mainnet, as carried on x402 `selectedRequirements.network`. */
 export const CAIP2_ARC = "eip155:5042";
 /** Arc chain id. */
