@@ -1056,22 +1056,23 @@ function hasKnownLoopSignature(text: string): boolean {
   return maxRepeat >= 3 && uniqueRatio <= 0.45;
 }
 
+const EMPTY_TURN = "degraded response: empty turn (no content or tool calls)";
+
 /**
- * Detect degraded 200-response payloads that should trigger model fallback.
- * Returns a short reason when fallback should happen, otherwise undefined.
+ * Detect 200-response payloads that carry no usable answer. Returns a short
+ * reason, otherwise undefined.
  *
  * `paid` says whether this attempt was charged. A 200 from the gateway is a
- * settled payment, and a fallback signs a new one for the same request, so on
- * a paid attempt only the response's SHAPE may cause a fallback (an `error`
- * envelope, no choices, an empty turn) — never its WORDS. The assistant's text
- * is whatever the model was led to write, and a model reading a web page or a
- * tool result can be led to write "please try again in a moment" or a block
- * of repeated lines; matching on that let page content buy up to
- * MAX_FALLBACK_ATTEMPTS answers for one request. A paid placeholder reaches
- * the caller as it is, which costs one answer, the same as any other. The
+ * settled payment, and a fallback signs a new one for the same request, so a
+ * paid attempt never falls back (see tryModelRequest). It is still judged, on
+ * its SHAPE (an `error` envelope, no choices, an empty turn), so that a call
+ * that bought nothing is reported as that. Its WORDS are not read: the
+ * assistant's text is whatever the model was led to write, and a web page or a
+ * tool result can lead it to write "please try again in a moment" or a block
+ * of repeated lines. A paid placeholder reaches the caller as it is. The
  * gateway is where an upstream failure dressed as an answer should be refused
  * before it settles (blockrun `isUpstreamErrorText`). A free attempt costs
- * nothing to repeat, so its text is still read.
+ * nothing to repeat, so its text is read and it does fall back.
  */
 export function detectDegradedSuccessResponse(
   body: string,
@@ -1146,7 +1147,7 @@ export function detectDegradedSuccessResponse(
       const hasToolCalls = Array.isArray(toolCalls) && toolCalls.length > 0;
       const finishReason = choice.finish_reason as string | null | undefined;
       if (!hasContent && !hasToolCalls && finishReason === "stop") {
-        return "degraded response: empty turn (no content or tool calls)";
+        return EMPTY_TURN;
       }
     }
   }
@@ -5473,6 +5474,8 @@ type ModelRequestResult = {
    * and said so. The same finality as `paymentInDoubt`: the call is paid for.
    */
   chargedUpstream?: boolean;
+  /** A paid answer with no content and no tool calls: delivered, but a failure of the model. */
+  emptyTurn?: boolean;
 };
 
 /**
@@ -5712,6 +5715,16 @@ async function tryModelRequest(
         );
         const responseBody = Buffer.concat(clonedChunks).toString();
         const degradedReason = detectDegradedSuccessResponse(responseBody, { paid });
+        if (degradedReason && paid) {
+          // Paid for: another model would be paid again. An empty turn is an
+          // answer a client can read; the other shapes are not.
+          if (degradedReason === EMPTY_TURN) return { success: true, response, emptyTurn: true };
+          return paymentInDoubt(
+            `The model returned no usable answer (${degradedReason}). ${MAY_BE_CHARGED}`,
+            "server_error",
+            blockrunRequestId(response),
+          );
+        }
         if (degradedReason) {
           return {
             success: false,
@@ -7825,6 +7838,7 @@ async function proxyRequest(
     let upstream: Response | undefined;
     let lastError: { body: string; status: number; requestId?: string } | undefined;
     let actualModelUsed = modelId;
+    let emptyTurn = false;
     const failedAttempts: Array<{ model: string; reason: string; status: number }> = [];
     const requestKind = hasTools ? "tools" : "chat";
     const isPaymentFailure = (errorBody?: string) =>
@@ -7837,11 +7851,11 @@ async function proxyRequest(
     // including a payment failure that arrives as a 500 or a degraded 200.
     const recordAttempt = (
       model: string,
-      r: { success: boolean; errorCategory?: string; errorBody?: string },
+      r: { success: boolean; emptyTurn?: boolean; errorCategory?: string; errorBody?: string },
       timedOut: boolean,
     ) => {
       if (globalController.signal.aborted) return;
-      if (r.success) recordOutcome(model, requestKind, true);
+      if (r.success) recordOutcome(model, requestKind, !r.emptyTurn);
       else if (
         timedOut ||
         (!isPaymentFailure(r.errorBody) &&
@@ -7996,7 +8010,8 @@ async function proxyRequest(
           headers: result.response.headers,
         });
         actualModelUsed = tryModel;
-        recordOutcome(tryModel, requestKind, true);
+        emptyTurn = result.emptyTurn === true;
+        recordOutcome(tryModel, requestKind, !emptyTurn);
         console.log(`[ClawRouter] Success with model: ${tryModel}`);
         // Record this success against the session's maxCostPerRun budget. A
         // signed payment was already recorded at its real amount when it was
@@ -8120,6 +8135,7 @@ async function proxyRequest(
           if (retryResult.success && retryResult.response) {
             upstream = retryResult.response;
             actualModelUsed = tryModel;
+            emptyTurn = retryResult.emptyTurn === true;
             console.log(`[ClawRouter] Explicit-pin retry succeeded for: ${tryModel}`);
             if (sessionSpend && !catalog.freeIds.has(tryModel)) {
               const costEst = parseMicros(estimate(tryModel, body.length, maxTokens));
@@ -8218,6 +8234,7 @@ async function proxyRequest(
               if (retryResult.success && retryResult.response) {
                 upstream = retryResult.response;
                 actualModelUsed = tryModel;
+                emptyTurn = retryResult.emptyTurn === true;
                 console.log(`[ClawRouter] Rate-limit retry succeeded for: ${tryModel}`);
                 if (sessionSpend && !catalog.freeIds.has(tryModel)) {
                   const costEst = parseMicros(estimate(tryModel, body.length, maxTokens));
@@ -8959,7 +8976,8 @@ async function proxyRequest(
       // Pass the request headers, as the lookup does: a request that bypassed the
       // cache with `Cache-Control: no-cache` must not have its response stored and
       // served to the next caller.
-      if (upstream.status === 200 && responseCache.shouldCache(body, reqHeaders)) {
+      // Nor an empty turn: asking again may get an answer.
+      if (upstream.status === 200 && !emptyTurn && responseCache.shouldCache(body, reqHeaders)) {
         responseCache.set(cacheKey, {
           body: responseBody,
           status: upstream.status,

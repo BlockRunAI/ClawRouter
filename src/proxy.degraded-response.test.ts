@@ -149,10 +149,11 @@ describe("empty choices array", () => {
   });
 });
 
-describe("a paid attempt falls back on shape, never on words", () => {
-  // A 200 on a paid attempt has settled; a fallback pays again. The assistant's
-  // text is whatever the model was led to write (a quoted web page, a tool
-  // result), so it must not be able to buy a second answer.
+describe("a paid attempt is judged on shape, never on words", () => {
+  // A 200 on a paid attempt has settled, so it never falls back (the proxy
+  // side: proxy.paid-empty-answer.test.ts). The assistant's text is whatever
+  // the model was led to write (a quoted web page, a tool result), so it must
+  // not be able to turn a paid answer into an error either.
   const placeholder = "The AI service is temporarily overloaded. Please try again in a moment.";
   const loop = `The boxed is the response.
 
@@ -204,7 +205,7 @@ Yes.`;
     expect(detectDegradedSuccessResponse(placeholder, PAID)).toBeUndefined();
   });
 
-  it("still falls back on an error envelope, no choices, or an empty turn", () => {
+  it("still reports an error envelope, no choices, or an empty turn", () => {
     expect(
       detectDegradedSuccessResponse(
         JSON.stringify({ error: { message: "Service temporarily overloaded", code: 503 } }),
