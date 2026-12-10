@@ -63,7 +63,8 @@ export const PAYMENT_CHAIN_GATEWAYS: Readonly<Record<PaymentChain, string>> = {
  *     blockrun-sol fable52-policy.ts; blockrun-arc early-settle.ts).
  */
 export function settlesUnansweredAfterMs(chain: PaymentChain, model: string): number | undefined {
-  if (model === "anthropic/claude-fable-5.2") return 45_000;
+  // The gateways also take the dashed name, and either without the provider.
+  if (/^(anthropic\/)?claude-fable-5[.-]2$/.test(model)) return 45_000;
   return chain === "solana" ? 10_000 : undefined;
 }
 

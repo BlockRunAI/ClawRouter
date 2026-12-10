@@ -52,6 +52,8 @@ const LATE = SETTLES_AFTER_MS + 100;
 let upstream: Server;
 let paidCalls: string[] = [];
 let challenges = 0;
+/** Unpaid requests to drop instead of answering with a 402. */
+let dropUnpaid = 0;
 let reply: Reply = answer();
 const proxies: ProxyHandle[] = [];
 
@@ -84,6 +86,10 @@ beforeAll(async () => {
     }
     if (!req.headers["payment-signature"]) {
       challenges++;
+      if (paidCalls.length > 0 && dropUnpaid-- > 0) {
+        res.destroy();
+        return;
+      }
       res.writeHead(402, { "Content-Type": "application/json", "PAYMENT-REQUIRED": challenge });
       res.end(JSON.stringify({ error: "payment required" }));
       return;
@@ -102,6 +108,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   paidCalls = [];
+  dropUnpaid = 0;
   reply = answer();
   gateway.settlesAfterMs = SETTLES_AFTER_MS;
 });
@@ -122,14 +129,14 @@ async function proxy(options: Partial<ProxyOptions> = {}): Promise<ProxyHandle> 
 }
 
 let seq = 0;
-async function chat(p: ProxyHandle, model: string) {
+async function chat(p: ProxyHandle, model: string, content = `${model} ${Date.now()} ${seq++}`) {
   const res = await fetch(`${p.baseUrl}/v1/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       model,
       max_tokens: 10,
-      messages: [{ role: "user", content: `${model} ${Date.now()} ${seq++}` }],
+      messages: [{ role: "user", content }],
     }),
     signal: AbortSignal.timeout(20_000),
   });
@@ -196,6 +203,17 @@ describe("a call the gateway may have settled before the model answered", () => 
     expect(out.text).toContain("payment_in_doubt");
   }, 30_000);
 
+  it("is waited for on the retry of a pinned model too", async () => {
+    gateway.settlesAfterMs = 10_000;
+    reply = (res) => (paidCalls.length === 1 ? json(503, DOWN)(res) : answer(900)(res));
+    const p = await proxy();
+    shortModelTimeout(300);
+    const out = await chat(p, PAID_MODEL);
+
+    expect(paidCalls).toHaveLength(2);
+    expect(out.status).toBe(200);
+  }, 30_000);
+
   it("is waited for past the per-model timeout: hanging up would not save the charge", async () => {
     reply = answer(900);
     const p = await proxy();
@@ -237,6 +255,22 @@ describe("a call that cannot have been charged keeps its retry and fallback", ()
     expect(out.status).toBe(200);
   }, 30_000);
 
+  it("a failure before the mark, then a fault before the next payment", async () => {
+    gateway.settlesAfterMs = 10_000;
+    reply = failOnce(json(503, DOWN));
+    dropUnpaid = 1;
+    const out = await chat(await proxy(), "blockrun/auto");
+    expect(paidCalls).toHaveLength(2);
+    expect(out.status).toBe(200);
+  }, 30_000);
+
+  it("a payment declined past the mark, then a fault before the next payment", async () => {
+    reply = failOnce(json(402, { error: "Payment declined" }, LATE));
+    dropUnpaid = 1;
+    const out = await chat(await proxy(), PAID_MODEL);
+    expect(out.text).not.toContain("payment_in_doubt");
+  }, 30_000);
+
   it("a failure past the mark that the gateway says was not charged", async () => {
     reply = failOnce(json(503, { ...DOWN, payment_status: "not_charged" }, LATE));
     const out = await chat(await proxy(), "blockrun/auto");
@@ -262,5 +296,25 @@ describe("a call that cannot have been charged keeps its retry and fallback", ()
     shortModelTimeout(300);
     expect((await chat(p, "blockrun/auto")).status).toBe(200);
     expect(paidCalls).toHaveLength(2);
+  }, 30_000);
+});
+
+describe("a paid answer that breaks off", () => {
+  // Headers 200 and half a body: settled on every gateway.
+  it("is not paid for again by an identical retry", async () => {
+    gateway.settlesAfterMs = undefined;
+    reply = (res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.write('{"id":"c1","choices":[{"message":');
+      setTimeout(() => res.destroy(), 50);
+    };
+    const p = await proxy();
+    const first = await chat(p, PAID_MODEL, "the same question");
+    expect(first.status).toBe(502);
+    expect(first.text).toContain("payment_in_doubt");
+
+    const second = await chat(p, PAID_MODEL, "the same question");
+    expect(second.text).toContain("payment_in_doubt");
+    expect(paidCalls).toHaveLength(1);
   }, 30_000);
 });

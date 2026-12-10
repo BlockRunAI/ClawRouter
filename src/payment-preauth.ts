@@ -165,6 +165,10 @@ export function createPayFetchWithPreAuth(
         req instanceof Request ? req : new Request(req, extra),
         callerSignal ? { ...extra, signal: callerSignal } : extra,
       );
+    // Signing can outlast the caller (a slow RPC): an aborted send never leaves.
+    const notifyPaymentSent = (): void => {
+      if (!callerSignal?.aborted) options?.onPaymentSent?.(requestModel);
+    };
     const urlPath = new URL(request.url).pathname;
 
     // Extract model + size from the request body. Model gives a per-model cache
@@ -280,7 +284,7 @@ export function createPayFetchWithPreAuth(
           preAuthRequest.headers.set(key, value);
         }
         paymentInFlight = true;
-        options?.onPaymentSent?.(requestModel);
+        notifyPaymentSent();
         const response = await send(preAuthRequest);
         if (response.status !== 402) {
           notifyAcceptedPayment(response, payload);
@@ -392,7 +396,7 @@ export function createPayFetchWithPreAuth(
     for (const [key, value] of Object.entries(paymentHeaders)) {
       clonedRequest.headers.set(key, value);
     }
-    options?.onPaymentSent?.(requestModel);
+    notifyPaymentSent();
     const paidResponse = await send(clonedRequest);
     if (paidResponse.status === 402) notifyDeclinedPayment();
     notifyAcceptedPayment(paidResponse, payload);

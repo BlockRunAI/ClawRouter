@@ -15,6 +15,13 @@ describe("settlesUnansweredAfterMs", () => {
     }
   });
 
+  it("knows Fable 5.2 under every name the gateways serve it by", () => {
+    for (const name of ["anthropic/claude-fable-5-2", "claude-fable-5.2", "claude-fable-5-2"]) {
+      expect(settlesUnansweredAfterMs("base", name)).toBe(45_000);
+    }
+    expect(settlesUnansweredAfterMs("base", "claude-fable-5-20260101")).toBeUndefined();
+  });
+
   it("does not happen for other models on Base and Arc: they settle after the answer", () => {
     expect(settlesUnansweredAfterMs("base", "openai/gpt-5.4-nano")).toBeUndefined();
     expect(settlesUnansweredAfterMs("arc", "anthropic/claude-fable-5.1")).toBeUndefined();

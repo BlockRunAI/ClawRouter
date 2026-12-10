@@ -5555,7 +5555,7 @@ function paymentInDoubt(
 }
 
 const MAY_BE_CHARGED =
-  "It may have been charged, so it was not retried or sent to another model. Check your wallet before paying for it again.";
+  "It may have been charged, so it was not retried or sent to another model. Check your balance before paying for it again.";
 
 /**
  * The timer that moves an attempt on to the next model. It leaves alone an
@@ -5801,7 +5801,7 @@ async function tryModelRequest(
     if (store?.unansweredPayment) {
       return paymentInDoubt(
         `No answer came back after the payment for this call was sent (${networkMsg}). ${MAY_BE_CHARGED}`,
-        "server_error",
+        undefined, // the connection's fault as likely as the model's
       );
     }
     return {
@@ -7878,6 +7878,7 @@ async function proxyRequest(
       const modelController = new AbortController();
       const modelTimeoutId = startModelTimeout(modelController, tryModel, perAttemptTimeoutMs);
       const combinedSignal = AbortSignal.any([globalController.signal, modelController.signal]);
+      const attemptStartedAt = performance.now();
 
       const result = await tryModelRequest(
         upstreamUrl,
@@ -7912,8 +7913,14 @@ async function proxyRequest(
           reason: paidReason,
           status: lastError.status,
         });
-        // Still a failure of the model, for routing to learn from.
-        if (result.errorCategory === "server_error") recordOutcome(tryModel, requestKind, false);
+        // Still a failure of the model when it said so, or took longer than a
+        // model is given: routing should learn from it.
+        if (
+          result.errorCategory === "server_error" ||
+          performance.now() - attemptStartedAt >= perAttemptTimeoutMs
+        ) {
+          recordOutcome(tryModel, requestKind, false);
+        }
         break;
       }
 
@@ -7938,8 +7945,29 @@ async function proxyRequest(
       if (result.success && result.response) {
         // Buffer the body so we can peek for degenerate output before committing
         // to this model. Non-streaming JSON responses are small; this is cheap.
-        const bodyChunks = await readBodyWithTimeout(result.response.body);
-        const bodyBuf = Buffer.concat(bodyChunks);
+        let bodyBuf: Buffer;
+        try {
+          bodyBuf = Buffer.concat(await readBodyWithTimeout(result.response.body));
+        } catch (err) {
+          // A paid 200 is a settled payment: say so, and keep the dedup entry,
+          // so an identical retry does not pay for the answer again.
+          if (catalog.freeIds.has(tryModel) || clientDisconnected()) throw err;
+          const lost = paymentInDoubt(
+            `The answer broke off after this call was paid for (${describeFetchError(err)}). ${MAY_BE_CHARGED}`,
+            undefined,
+          );
+          lastError = {
+            body: lost.errorBody!,
+            status: lost.errorStatus!,
+            requestId: blockrunRequestId(result.response),
+          };
+          failedAttempts.push({
+            model: tryModel,
+            reason: "payment_in_doubt",
+            status: lastError.status,
+          });
+          break;
+        }
 
         // Free attempts only, for the reason detectDegradedSuccessResponse
         // gives: if the model is not free this 200 was paid for, and a model
