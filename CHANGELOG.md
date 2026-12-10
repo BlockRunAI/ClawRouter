@@ -4,6 +4,31 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.348 — December 9, 2026
+
+### Fixed
+
+- **A failed call on Solana is no longer paid for twice.** The Solana gateway
+  settles any paid chat call that has run for 10 seconds, and does not say so
+  if the model then fails. ClawRouter took such a failure as unpaid and signed
+  a new payment for a retry or the next model: up to 6 payments for one
+  request, or 11 if the failures were rate limits. The request now ends with a
+  `payment_in_doubt` error that says it may have been charged. The same goes
+  for Fable 5.2 on any chain, which settles at 45 seconds. Failures that
+  cannot have been charged still retry and fall back.
+- **A slow call that is already paid for is waited for.** It used to be dropped
+  after 60 seconds (180 for reasoning models), which lost the answer but not
+  the charge. It now has until the request's own 5-minute deadline.
+- **A paid answer that breaks off part-way is not paid for again** when the same
+  request is repeated within 30 seconds.
+
+### Changed
+
+- On Solana, a paid model that fails after 10 seconds now returns an error.
+  Before, you got another model's answer and paid twice.
+
+---
+
 ## v0.12.347 — December 9, 2026
 
 Spend limits now cover several cases where money could move uncounted, past a
