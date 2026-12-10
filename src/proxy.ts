@@ -1143,7 +1143,10 @@ export function detectDegradedSuccessResponse(
     if (msg) {
       const content = msg.content;
       const toolCalls = msg.tool_calls;
-      const hasContent = typeof content === "string" && content.trim().length > 0;
+      const hasContent =
+        (typeof content === "string" && content.trim().length > 0) ||
+        (Array.isArray(content) && content.length > 0) ||
+        (typeof msg.refusal === "string" && msg.refusal.trim().length > 0);
       const hasToolCalls = Array.isArray(toolCalls) && toolCalls.length > 0;
       const finishReason = choice.finish_reason as string | null | undefined;
       if (!hasContent && !hasToolCalls && finishReason === "stop") {
@@ -7839,6 +7842,9 @@ async function proxyRequest(
     let lastError: { body: string; status: number; requestId?: string } | undefined;
     let actualModelUsed = modelId;
     let emptyTurn = false;
+    // Router-core names its free rungs by their upstream id (nvidia/...), which
+    // only the alias map ties to the free tier.
+    const isFreeAttempt = (model: string) => catalog.freeIds.has(resolveModelAlias(model));
     const failedAttempts: Array<{ model: string; reason: string; status: number }> = [];
     const requestKind = hasTools ? "tools" : "chat";
     const isPaymentFailure = (errorBody?: string) =>
@@ -7862,6 +7868,39 @@ async function proxyRequest(
           (r.errorCategory === "server_error" || r.errorBody?.startsWith("degraded response")))
       ) {
         recordOutcome(model, requestKind, false);
+      }
+    };
+
+    /**
+     * Read a successful answer to its end, so that it can be looked at and then
+     * read again downstream. Undefined when a paid one broke off part-way: a
+     * paid 200 is a settled payment, so the request ends there, saying so, and
+     * the dedup entry is kept so an identical retry does not pay for it again.
+     */
+    const bufferAnswer = async (
+      model: string,
+      response: Response,
+    ): Promise<{ body: Buffer; response: Response } | undefined> => {
+      try {
+        const body = Buffer.concat(await readBodyWithTimeout(response.body));
+        const { status, statusText, headers } = response;
+        return {
+          body,
+          response: new Response(new Uint8Array(body), { status, statusText, headers }),
+        };
+      } catch (err) {
+        if (isFreeAttempt(model) || clientDisconnected()) throw err;
+        const lost = paymentInDoubt(
+          `The answer broke off after this call was paid for (${describeFetchError(err)}). ${MAY_BE_CHARGED}`,
+          undefined,
+        );
+        lastError = {
+          body: lost.errorBody!,
+          status: lost.errorStatus!,
+          requestId: blockrunRequestId(response),
+        };
+        failedAttempts.push({ model, reason: "payment_in_doubt", status: lastError.status });
+        return undefined;
       }
     };
 
@@ -7907,7 +7946,7 @@ async function proxyRequest(
         payFetch,
         balanceMonitor,
         combinedSignal,
-        !catalog.freeIds.has(tryModel),
+        !isFreeAttempt(tryModel),
         modelsById.get(tryModel)?.reasoning,
       );
       clearTimeout(modelTimeoutId);
@@ -7962,34 +8001,17 @@ async function proxyRequest(
       if (result.success && result.response) {
         // Buffer the body so we can peek for degenerate output before committing
         // to this model. Non-streaming JSON responses are small; this is cheap.
-        let bodyBuf: Buffer;
-        try {
-          bodyBuf = Buffer.concat(await readBodyWithTimeout(result.response.body));
-        } catch (err) {
-          // A paid 200 is a settled payment: say so, and keep the dedup entry,
-          // so an identical retry does not pay for the answer again.
-          if (catalog.freeIds.has(tryModel) || clientDisconnected()) throw err;
-          const lost = paymentInDoubt(
-            `The answer broke off after this call was paid for (${describeFetchError(err)}). ${MAY_BE_CHARGED}`,
-            undefined,
-          );
-          lastError = {
-            body: lost.errorBody!,
-            status: lost.errorStatus!,
-            requestId: blockrunRequestId(result.response),
-          };
-          failedAttempts.push({
-            model: tryModel,
-            reason: "payment_in_doubt",
-            status: lastError.status,
-          });
-          break;
-        }
+        const answer = await bufferAnswer(tryModel, result.response);
+        if (!answer) break;
 
         // Free attempts only, for the reason detectDegradedSuccessResponse
         // gives: if the model is not free this 200 was paid for, and a model
         // can be led to end its answer on a run of one character.
-        if (catalog.freeIds.has(tryModel) && isDegenerateCompletion(bodyBuf) && !isLastAttempt) {
+        if (
+          catalog.freeIds.has(tryModel) &&
+          isDegenerateCompletion(answer.body) &&
+          !isLastAttempt
+        ) {
           console.warn(
             `[ClawRouter] ⚠️  Degenerate output from ${tryModel} (finish_reason=length + repetition loop) — retrying with next fallback`,
           );
@@ -8003,12 +8025,7 @@ async function proxyRequest(
           continue;
         }
 
-        // Re-wrap the buffered body so downstream code can read upstream.body normally
-        upstream = new Response(new Uint8Array(bodyBuf), {
-          status: result.response.status,
-          statusText: result.response.statusText,
-          headers: result.response.headers,
-        });
+        upstream = answer.response;
         actualModelUsed = tryModel;
         emptyTurn = result.emptyTurn === true;
         recordOutcome(tryModel, requestKind, !emptyTurn);
@@ -8109,7 +8126,7 @@ async function proxyRequest(
             payFetch,
             balanceMonitor,
             retrySignal,
-            !catalog.freeIds.has(tryModel),
+            !isFreeAttempt(tryModel),
             modelsById.get(tryModel)?.reasoning,
           );
           clearTimeout(retryTimeoutId);
@@ -8133,7 +8150,8 @@ async function proxyRequest(
             break;
           }
           if (retryResult.success && retryResult.response) {
-            upstream = retryResult.response;
+            upstream = (await bufferAnswer(tryModel, retryResult.response))?.response;
+            if (!upstream) break;
             actualModelUsed = tryModel;
             emptyTurn = retryResult.emptyTurn === true;
             console.log(`[ClawRouter] Explicit-pin retry succeeded for: ${tryModel}`);
@@ -8208,7 +8226,7 @@ async function proxyRequest(
                 payFetch,
                 balanceMonitor,
                 retrySignal,
-                !catalog.freeIds.has(tryModel),
+                !isFreeAttempt(tryModel),
                 modelsById.get(tryModel)?.reasoning,
               );
               clearTimeout(retryTimeoutId);
@@ -8232,7 +8250,8 @@ async function proxyRequest(
                 break;
               }
               if (retryResult.success && retryResult.response) {
-                upstream = retryResult.response;
+                upstream = (await bufferAnswer(tryModel, retryResult.response))?.response;
+                if (!upstream) break;
                 actualModelUsed = tryModel;
                 emptyTurn = retryResult.emptyTurn === true;
                 console.log(`[ClawRouter] Rate-limit retry succeeded for: ${tryModel}`);
@@ -8870,11 +8889,12 @@ async function proxyRequest(
       if (balanceFallbackNotice && responseBody.length > 0) {
         try {
           const parsed = JSON.parse(responseBody.toString()) as {
-            choices?: Array<{ message?: { content?: string } }>;
+            choices?: Array<{ message?: { content?: unknown } }>;
           };
-          if (parsed.choices?.[0]?.message?.content !== undefined) {
-            parsed.choices[0].message.content =
-              balanceFallbackNotice + parsed.choices[0].message.content;
+          const message = parsed.choices?.[0]?.message;
+          // null is an answer with no text: a tool call, or an empty turn.
+          if (message && (typeof message.content === "string" || message.content === null)) {
+            message.content = balanceFallbackNotice + (message.content ?? "");
             responseBody = Buffer.from(JSON.stringify(parsed));
           }
         } catch {
@@ -8887,11 +8907,12 @@ async function proxyRequest(
       if (budgetDowngradeNotice && responseBody.length > 0) {
         try {
           const parsed = JSON.parse(responseBody.toString()) as {
-            choices?: Array<{ message?: { content?: string } }>;
+            choices?: Array<{ message?: { content?: unknown } }>;
           };
-          if (parsed.choices?.[0]?.message?.content !== undefined) {
-            parsed.choices[0].message.content =
-              budgetDowngradeNotice + parsed.choices[0].message.content;
+          const message = parsed.choices?.[0]?.message;
+          // null is an answer with no text: a tool call, or an empty turn.
+          if (message && (typeof message.content === "string" || message.content === null)) {
+            message.content = budgetDowngradeNotice + (message.content ?? "");
             responseBody = Buffer.from(JSON.stringify(parsed));
           }
         } catch {

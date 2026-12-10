@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { generatePrivateKey } from "viem/accounts";
 
+import { isUnreliable, resetOutcomeMemory } from "./outcome-memory.js";
 import { startProxy, type ProxyHandle } from "./proxy.js";
 import { CAIP2_BASE, InMemorySpendControlStorage, SpendControl } from "./spend-control.js";
 
@@ -45,6 +46,16 @@ let upstream: Server;
 let proxy: ProxyHandle;
 let paidCalls: string[] = [];
 let answer: unknown = EMPTY_TURN;
+/** Calls the gateway served without asking for a payment. */
+let freeCalls: string[] = [];
+/** What a free model answers; the paid ones then answer normally. */
+let freeAnswer: unknown;
+/** Status of the first paid call, and whether the answers after it break off. */
+let firstStatus: number | undefined;
+const SERVED = {
+  ...EMPTY_TURN,
+  choices: [{ index: 0, message: { role: "assistant", content: "served" }, finish_reason: "stop" }],
+};
 
 beforeAll(async () => {
   upstream = createServer(async (req, res) => {
@@ -56,11 +67,19 @@ beforeAll(async () => {
     };
     if (req.url?.startsWith("/v1/models")) return json(200, { data: [] });
     const { model } = JSON.parse(Buffer.concat(chunks).toString()) as { model: string };
+    if (freeAnswer && /^(nvidia|free)\//.test(model)) {
+      freeCalls.push(model);
+      return json(200, freeAnswer);
+    }
     if (!req.headers["payment-signature"]) {
       return json(402, { error: "payment required" }, { "PAYMENT-REQUIRED": challenge });
     }
     paidCalls.push(model);
-    json(200, answer);
+    if (firstStatus === undefined) return json(200, answer);
+    if (paidCalls.length === 1) return json(firstStatus, { error: "try again" });
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.write('{"id":"c1","choices":[{"message":');
+    setTimeout(() => res.destroy(), 50);
   });
   await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
   proxy = await startProxy({
@@ -81,6 +100,10 @@ afterAll(async () => {
 
 beforeEach(() => {
   paidCalls = [];
+  freeCalls = [];
+  freeAnswer = undefined;
+  firstStatus = undefined;
+  resetOutcomeMemory();
 });
 
 let seq = 0;
@@ -149,4 +172,53 @@ describe("a paid 200 with no usable answer is paid for once", () => {
     const stats = (await (await fetch(`${proxy.baseUrl}/cache`)).json()) as { size?: number };
     expect(stats.size).toBe(0);
   }, 30_000);
+
+  it("an empty turn counts against the model, so routing can learn from it", async () => {
+    answer = EMPTY_TURN;
+    for (let i = 0; i < 3; i++) await chat(PAID_MODEL);
+    expect(isUnreliable(PAID_MODEL, "chat")).toBe(true);
+  }, 30_000);
+
+  it.each([
+    ["a pinned model", PAID_MODEL, 503],
+    ["a throttled model", "blockrun/auto", 429],
+  ])(
+    "an answer that breaks off on the retry of %s",
+    async (_what, model, status) => {
+      firstStatus = status;
+      const question = { messages: [{ role: "user", content: `retried ${status}` }] };
+      const first = await chat(model, question);
+      expect(first.status).toBe(502);
+      expect(first.text).toContain("payment_in_doubt");
+
+      const again = await chat(model, question);
+      expect(again.text).toContain("payment_in_doubt");
+      expect(paidCalls).toHaveLength(2);
+    },
+    30_000,
+  );
+});
+
+describe("a free answer with nothing in it costs nothing, so the chain goes on", () => {
+  // The router names its free models by their upstream id, nvidia/....
+  it.each([
+    ["an empty turn", EMPTY_TURN],
+    ["no choices", NO_CHOICES],
+    ["an error envelope", ERROR_ENVELOPE],
+  ])(
+    "%s",
+    async (_shape, body) => {
+      freeAnswer = body;
+      answer = SERVED;
+      const out = await chat("blockrun/eco", {
+        messages: [{ role: "user", content: `What is the capital of France? ${seq++}` }],
+      });
+
+      expect(freeCalls[0]).toMatch(/^nvidia\//);
+      expect(out.status).toBe(200);
+      expect(out.text).toContain("served");
+      expect(paidCalls).toHaveLength(1);
+    },
+    30_000,
+  );
 });

@@ -107,6 +107,14 @@ Yes.`,
     expect(result).toBeUndefined();
   });
 
+  it.each([
+    ["content parts", { role: "assistant", content: [{ type: "text", text: "hi" }] }],
+    ["a refusal", { role: "assistant", content: null, refusal: "I can't help with that." }],
+  ])("does not take %s for an empty turn", (_what, message) => {
+    const payload = JSON.stringify({ choices: [{ message, finish_reason: "stop" }] });
+    expect(detectDegradedSuccessResponse(payload, PAID)).toBeUndefined();
+  });
+
   it("does not flag normal assistant responses", () => {
     const payload = JSON.stringify({
       choices: [
