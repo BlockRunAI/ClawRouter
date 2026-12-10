@@ -4,6 +4,30 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.349 — December 9, 2026
+
+### Fixed
+
+- **A paid answer with nothing in it is no longer paid for again.** When a paid
+  model answered with no text and no tool calls, or with an error inside a
+  successful response, a routed request moved on to the next model and paid
+  that one too: up to 6 payments for one request. An empty answer is now
+  delivered as it is. A response with no choices or with an error inside ends
+  the request with a `payment_in_doubt` error. Free models still fall back.
+- **A paid answer that breaks off on a retry is not paid for again** when the
+  same request is repeated within 30 seconds. 0.12.348 fixed this for first
+  attempts.
+- **A budget or low-balance notice no longer ends in the word "null"** when the
+  answer it precedes has no text.
+
+### Changed
+
+- If a paid model answers with nothing, you now get that empty answer. Before,
+  you got another model's answer and paid twice. Ask again and the request is
+  sent anew: an empty answer is not kept in the response cache.
+
+---
+
 ## v0.12.348 — December 9, 2026
 
 ### Fixed
