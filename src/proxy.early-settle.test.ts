@@ -4,11 +4,18 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { generatePrivateKey } from "viem/accounts";
 
 /** Milliseconds until the stub gateway may settle an unanswered call; undefined = never. */
-const gateway = vi.hoisted(() => ({ settlesAfterMs: undefined as number | undefined }));
+const gateway = vi.hoisted(() => ({
+  settlesAfterMs: undefined as number | undefined,
+  /** The chain the proxy last asked about. */
+  askedChain: undefined as string | undefined,
+}));
 
 vi.mock("./payment-chain.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./payment-chain.js")>()),
-  settlesUnansweredAfterMs: () => gateway.settlesAfterMs,
+  settlesUnansweredAfterMs: (chain: string) => {
+    gateway.askedChain = chain;
+    return gateway.settlesAfterMs;
+  },
 }));
 
 import { startProxy, type ProxyHandle, type ProxyOptions } from "./proxy.js";
@@ -51,6 +58,7 @@ const LATE = SETTLES_AFTER_MS + 100;
 
 let upstream: Server;
 let paidCalls: string[] = [];
+let challenges = 0;
 /** Unpaid requests to drop instead of answering with a 402. */
 let dropUnpaid = 0;
 let reply: Reply = answer();
@@ -84,6 +92,7 @@ beforeAll(async () => {
       return;
     }
     if (!req.headers["payment-signature"]) {
+      challenges++;
       if (paidCalls.length > 0 && dropUnpaid-- > 0) {
         res.destroy();
         return;
@@ -120,6 +129,7 @@ async function proxy(options: Partial<ProxyOptions> = {}): Promise<ProxyHandle> 
     skipBalanceCheck: true,
     spendControl: new SpendControl({ storage: new InMemorySpendControlStorage() }),
     wallet: generatePrivateKey(),
+    paymentChain: "base",
     ...options,
   });
   proxies.push(handle);
@@ -188,15 +198,22 @@ describe("a call the gateway may have settled before the model answered", () => 
     30_000,
   );
 
-  it("a lost reply on a repeat of a model already paid for pays once", async () => {
+  it("a lost reply to a payment signed from a cached challenge pays once", async () => {
     const p = await proxy();
     expect((await chat(p, PAID_MODEL)).status).toBe(200);
+    challenges = 0;
     paidCalls = [];
     reply = (res) => void res.destroy();
     const out = await chat(p, PAID_MODEL);
 
+    expect(challenges).toBe(0);
     expect(paidCalls).toHaveLength(1);
     expect(out.text).toContain("payment_in_doubt");
+  }, 30_000);
+
+  it("is judged by the chain that pays: Solana without a Solana key pays on Base", async () => {
+    await chat(await proxy({ paymentChain: "solana" }), PAID_MODEL);
+    expect(gateway.askedChain).toBe("base");
   }, 30_000);
 
   it("is waited for on the retry of a pinned model too", async () => {

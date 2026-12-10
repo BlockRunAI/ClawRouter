@@ -3829,7 +3829,10 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           onPayment: options.onPayment,
           onPaymentSent: (model) => {
             const store = paymentStore.getStore();
-            const settlesAfterMs = settlesUnansweredAfterMs(paymentChain, model);
+            // Solana without a Solana key pays on Base (see walletGatewayFor).
+            const payingChain =
+              paymentChain === "solana" && !solanaPrivateKeyBytes ? "base" : paymentChain;
+            const settlesAfterMs = settlesUnansweredAfterMs(payingChain, model);
             if (store && settlesAfterMs !== undefined) {
               store.unansweredPayment = { sentAt: performance.now(), settlesAfterMs };
             }
