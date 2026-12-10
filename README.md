@@ -892,7 +892,7 @@ npx @blockrun/clawrouter doctor opus "深度分析我的配置"
 
 ## Development
 
-ClawRouter runs on Node 22.19+, but develop on **Node 24** (see `.nvmrc`): the OpenClaw dev dependency refuses `npm ci` below 24.16.
+ClawRouter runs on Node 22.19+, but develop on **Node 24** (see `.nvmrc`), as CI does.
 
 ```bash
 git clone https://github.com/BlockRunAI/ClawRouter.git

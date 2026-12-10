@@ -119,15 +119,16 @@
     "@blockrun/model-catalog": "https://codeload.github.com/BlockRunAI/model-catalog/tar.gz/8405f825cbb30c7286e4f14aa9af490cb2518649",
     "@blockrun/router-core": "https://codeload.github.com/BlockRunAI/router-core/tar.gz/c3be611388780775471fee19bb1352602d478ef8",
     "@eslint/js": "^10.0.1",
+    "@types/node": "^26.2.0",
     "eslint": "^10.2.0",
     "globals": "^17.14.0",
-    "openclaw": "^2026.7.2-beta.7",
     "prettier": "^3.8.1",
     "tsup": "^9.0.0",
     "tsx": "^4.21.0",
     "typescript": "^5.7.0",
     "typescript-eslint": "^8.58.1",
-    "vitest": "^5.0.5"
+    "vitest": "^5.0.5",
+    "yaml": "^2.9.1"
   },
   "overrides": {
     "axios": "$axios",
@@ -138,17 +139,10 @@
     "esbuild": "^0.28.1",
     "brace-expansion": "^5.0.12",
     "minimatch": "11.0.10",
-    "fast-uri": "^3.1.8",
-    "tar": "^7.5.24",
     "cross-spawn": "^7.1.0",
-    "hono": "^4.13.5",
-    "@hono/node-server": "^2.1.0",
-    "ip-address": "10.7.4",
     "@solana-program/compute-budget": "^0.18.1",
     "@solana-program/token": "^0.16.1",
     "@solana-program/token-2022": "^0.16.1",
-    "proxy-addr": "^2.0.8",
-    "npm": "12.2.1",
     "@x402/svm": {
       "@solana/program-client-core": "$@solana/kit"
     },
