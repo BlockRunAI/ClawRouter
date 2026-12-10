@@ -126,6 +126,8 @@ export function createPayFetchWithPreAuth(
     skipPreAuth?: boolean;
     estimateAmount?: EstimateFn;
     onPayment?: (info: PaymentNotification) => void;
+    /** A request carrying a signed exact payment is about to leave this process. */
+    onPaymentSent?: (model: string) => void;
     /** The payment this call just signed was answered with a 402: declined,
      *  nothing settled. No amount is passed — a v1 payload does not carry the
      *  accepted quote — so the receiver reverses the signature it recorded. */
@@ -163,6 +165,10 @@ export function createPayFetchWithPreAuth(
         req instanceof Request ? req : new Request(req, extra),
         callerSignal ? { ...extra, signal: callerSignal } : extra,
       );
+    // Signing can outlast the caller (a slow RPC): an aborted send never leaves.
+    const notifyPaymentSent = (): void => {
+      if (!callerSignal?.aborted) options?.onPaymentSent?.(requestModel);
+    };
     const urlPath = new URL(request.url).pathname;
 
     // Extract model + size from the request body. Model gives a per-model cache
@@ -278,6 +284,7 @@ export function createPayFetchWithPreAuth(
           preAuthRequest.headers.set(key, value);
         }
         paymentInFlight = true;
+        notifyPaymentSent();
         const response = await send(preAuthRequest);
         if (response.status !== 402) {
           notifyAcceptedPayment(response, payload);
@@ -389,6 +396,7 @@ export function createPayFetchWithPreAuth(
     for (const [key, value] of Object.entries(paymentHeaders)) {
       clonedRequest.headers.set(key, value);
     }
+    notifyPaymentSent();
     const paidResponse = await send(clonedRequest);
     if (paidResponse.status === 402) notifyDeclinedPayment();
     notifyAcceptedPayment(paidResponse, payload);

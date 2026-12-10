@@ -44,6 +44,11 @@ const paymentStore = new AsyncLocalStorage<
     sessionSpend?: SessionSpend;
     /** Signature mark of the Solana batch pay() in progress (see solanaBatch.begin). */
     batchMark?: number;
+    /**
+     * The payment the current attempt sent, when its gateway may settle it
+     * before the model answers (`settlesUnansweredAfterMs`).
+     */
+    unansweredPayment?: { sentAt: number; settlesAfterMs: number };
   } & JobPollScope
 >();
 import { finished, Readable, Transform } from "node:stream";
@@ -126,6 +131,7 @@ import {
   PAYMENT_CHAIN_GATEWAYS,
   PAYMENT_CHAIN_LABELS,
   type PaymentChain,
+  settlesUnansweredAfterMs,
 } from "./payment-chain.js";
 import {
   BLOCKRUN_API_KEY_API,
@@ -3821,9 +3827,23 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           // server-side against account credit, so there is no per-request
           // settlement for an observer to report.
           onPayment: options.onPayment,
+          onPaymentSent: (model) => {
+            const store = paymentStore.getStore();
+            // Solana without a Solana key pays on Base (see walletGatewayFor).
+            const payingChain =
+              paymentChain === "solana" && !solanaPrivateKeyBytes ? "base" : paymentChain;
+            const settlesAfterMs = settlesUnansweredAfterMs(payingChain, model);
+            if (store && settlesAfterMs !== undefined) {
+              store.unansweredPayment = { sentAt: performance.now(), settlesAfterMs };
+            }
+          },
           // A 402 answer to a signed payment means the gateway declined it and
           // nothing settled — take it back off the session's budget.
-          onPaymentDeclined: () => paymentStore.getStore()?.sessionSpend?.voidLastSigned(),
+          onPaymentDeclined: () => {
+            const store = paymentStore.getStore();
+            store?.sessionSpend?.voidLastSigned();
+            if (store) store.unansweredPayment = undefined;
+          },
           solanaBatch,
         });
 
@@ -5496,16 +5516,69 @@ function isDegenerateCompletion(bodyBuf: Buffer): boolean {
  * Returns the response or error details for fallback decision.
  */
 /**
- * Whether a failed response says the payment for it was taken all the same. The
- * gateway can settle before the model answers; if the model then fails it answers
- * with `payment_status: "charged"` and books a refund.
+ * What a failed response says became of the payment for it. The gateway can
+ * settle before the model answers; if the model then fails it answers with
+ * `payment_status: "charged"` (and books a refund), or "unknown" when it cannot
+ * tell. "not_charged" is said only when that is proven.
  */
-function gatewaySaysCharged(errorBody: string): boolean {
+function gatewayPaymentStatus(errorBody: string): unknown {
   try {
-    return (JSON.parse(errorBody) as { payment_status?: unknown })?.payment_status === "charged";
+    return (JSON.parse(errorBody) as { payment_status?: unknown })?.payment_status;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/**
+ * Whether the current attempt's payment may have been settled although the
+ * model did not answer: it is past the mark at which its gateway stops waiting.
+ */
+function unansweredPaymentMaySettle(): boolean {
+  const sent = paymentStore.getStore()?.unansweredPayment;
+  return sent !== undefined && performance.now() - sent.sentAt >= sent.settlesAfterMs;
+}
+
+/** An attempt that ends the request: its payment was sent and may have been charged. */
+function paymentInDoubt(
+  message: string,
+  errorCategory: ErrorCategory | undefined,
+  upstreamRequestId?: string,
+): ModelRequestResult {
+  return {
+    success: false,
+    errorBody: JSON.stringify({
+      error: { message, type: "payment_in_doubt", code: "payment_in_doubt" },
+    }),
+    errorStatus: 502,
+    isProviderError: false,
+    errorCategory,
+    upstreamRequestId,
+    paymentInDoubt: true,
+  };
+}
+
+const MAY_BE_CHARGED =
+  "It may have been charged, so it was not retried or sent to another model. Check your balance before paying for it again.";
+
+/**
+ * The timer that moves an attempt on to the next model. It leaves alone an
+ * attempt whose payment the gateway settles with or without us: hanging up would
+ * discard the answer, not the charge. The request's own deadline still ends it.
+ */
+function startModelTimeout(
+  controller: AbortController,
+  model: string,
+  ms: number,
+): ReturnType<typeof setTimeout> {
+  return setTimeout(() => {
+    if (paymentStore.getStore()?.unansweredPayment) {
+      console.log(
+        `[ClawRouter] ${model} has not answered after ${ms}ms, but is already paid for: still waiting`,
+      );
+      return;
+    }
+    controller.abort();
+  }, ms);
 }
 
 /** Nothing may pay for this request again after such an attempt. */
@@ -5530,6 +5603,9 @@ async function tryModelRequest(
   paid: boolean,
   catalogReasoning = false,
 ): Promise<ModelRequestResult> {
+  const store = paymentStore.getStore();
+  if (store) store.unansweredPayment = undefined; // the previous attempt's
+
   // Update model in body and normalize messages
   let requestBody = body;
   try {
@@ -5590,10 +5666,13 @@ async function tryModelRequest(
 
     // Check for provider errors
     if (response.status !== 200) {
+      // A 402 declines the payment, so nothing was settled whatever the time.
+      const maySettle = response.status !== 402 && unansweredPaymentMaySettle();
       // Clone response to read body without consuming it
       const errorBodyChunks = await readBodyWithTimeout(response.body, ERROR_BODY_READ_TIMEOUT_MS);
       const errorBody = Buffer.concat(errorBodyChunks).toString();
-      if (paid && gatewaySaysCharged(errorBody)) {
+      const paymentStatus = gatewayPaymentStatus(errorBody);
+      if (paid && paymentStatus === "charged") {
         return {
           success: false,
           errorBody,
@@ -5605,6 +5684,13 @@ async function tryModelRequest(
         };
       }
       const category = categorizeError(response.status, errorBody);
+      if (paid && (paymentStatus === "unknown" || (maySettle && paymentStatus !== "not_charged"))) {
+        return paymentInDoubt(
+          `The call failed after its payment was sent (HTTP ${response.status}: ${errorBody.slice(0, 500)}). ${MAY_BE_CHARGED}`,
+          category ?? undefined,
+          blockrunRequestId(response),
+        );
+      }
 
       return {
         success: false,
@@ -5649,16 +5735,7 @@ async function tryModelRequest(
       // A Solana batch payment was sent and its outcome is unknown. Paying the
       // same request again (a retry, the next model in the chain) could charge
       // twice, so the chain stops here and the caller is told.
-      return {
-        success: false,
-        errorBody: JSON.stringify({
-          error: { message: errorMsg, type: "payment_in_doubt", code: "payment_in_doubt" },
-        }),
-        errorStatus: 502,
-        isProviderError: false,
-        errorCategory: "payment_error",
-        paymentInDoubt: true,
-      };
+      return paymentInDoubt(errorMsg, "payment_error");
     }
     if (err instanceof CostCapError) {
       // The strict session cap refused to sign this attempt (a retry or
@@ -5722,6 +5799,14 @@ async function tryModelRequest(
         ? " — on the Solana rail this may be the RPC that signs the payment rather than the gateway; if api.mainnet-beta.solana.com is unreachable from this host, set CLAWROUTER_SOLANA_RPC_URL to your own endpoint"
         : "";
     console.error(`[ClawRouter] ${modelId} network error: ${networkMsg}${solanaSigningHint}`);
+    // Not a question of time: the gateway settles whether or not we are still
+    // there for the answer.
+    if (store?.unansweredPayment) {
+      return paymentInDoubt(
+        `No answer came back after the payment for this call was sent (${networkMsg}). ${MAY_BE_CHARGED}`,
+        undefined, // the connection's fault as likely as the model's
+      );
+    }
     return {
       success: false,
       errorBody: `${networkMsg}${solanaSigningHint}`,
@@ -7794,8 +7879,9 @@ async function proxyRequest(
       // the fallback loop moves to the next model rather than failing.
       const perAttemptTimeoutMs = timeoutForModel(tryModel, modelsById);
       const modelController = new AbortController();
-      const modelTimeoutId = setTimeout(() => modelController.abort(), perAttemptTimeoutMs);
+      const modelTimeoutId = startModelTimeout(modelController, tryModel, perAttemptTimeoutMs);
       const combinedSignal = AbortSignal.any([globalController.signal, modelController.signal]);
+      const attemptStartedAt = performance.now();
 
       const result = await tryModelRequest(
         upstreamUrl,
@@ -7830,6 +7916,14 @@ async function proxyRequest(
           reason: paidReason,
           status: lastError.status,
         });
+        // Still a failure of the model when it said so, or took longer than a
+        // model is given: routing should learn from it.
+        if (
+          result.errorCategory === "server_error" ||
+          performance.now() - attemptStartedAt >= perAttemptTimeoutMs
+        ) {
+          recordOutcome(tryModel, requestKind, false);
+        }
         break;
       }
 
@@ -7854,8 +7948,29 @@ async function proxyRequest(
       if (result.success && result.response) {
         // Buffer the body so we can peek for degenerate output before committing
         // to this model. Non-streaming JSON responses are small; this is cheap.
-        const bodyChunks = await readBodyWithTimeout(result.response.body);
-        const bodyBuf = Buffer.concat(bodyChunks);
+        let bodyBuf: Buffer;
+        try {
+          bodyBuf = Buffer.concat(await readBodyWithTimeout(result.response.body));
+        } catch (err) {
+          // A paid 200 is a settled payment: say so, and keep the dedup entry,
+          // so an identical retry does not pay for the answer again.
+          if (catalog.freeIds.has(tryModel) || clientDisconnected()) throw err;
+          const lost = paymentInDoubt(
+            `The answer broke off after this call was paid for (${describeFetchError(err)}). ${MAY_BE_CHARGED}`,
+            undefined,
+          );
+          lastError = {
+            body: lost.errorBody!,
+            status: lost.errorStatus!,
+            requestId: blockrunRequestId(result.response),
+          };
+          failedAttempts.push({
+            model: tryModel,
+            reason: "payment_in_doubt",
+            status: lastError.status,
+          });
+          break;
+        }
 
         // Free attempts only, for the reason detectDegradedSuccessResponse
         // gives: if the model is not free this 200 was paid for, and a model
@@ -7963,8 +8078,9 @@ async function proxyRequest(
           // second billable dispatch and needs its own.
           publishDispatchCost(attemptEst ? Number(attemptEst) / 1_000_000 : 0);
           const retryController = new AbortController();
-          const retryTimeoutId = setTimeout(
-            () => retryController.abort(),
+          const retryTimeoutId = startModelTimeout(
+            retryController,
+            tryModel,
             timeoutForModel(tryModel, modelsById),
           );
           const retrySignal = AbortSignal.any([globalController.signal, retryController.signal]);
@@ -8057,8 +8173,9 @@ async function proxyRequest(
               // Second billable dispatch — republish, the first one consumed it.
               publishDispatchCost(attemptEst ? Number(attemptEst) / 1_000_000 : 0);
               const retryController = new AbortController();
-              const retryTimeoutId = setTimeout(
-                () => retryController.abort(),
+              const retryTimeoutId = startModelTimeout(
+                retryController,
+                tryModel,
                 timeoutForModel(tryModel, modelsById),
               );
               const retrySignal = AbortSignal.any([

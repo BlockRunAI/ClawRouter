@@ -405,6 +405,35 @@ describe("payment pre-auth — per-request pricing safety", () => {
     expect(gw.calls.map((c) => c.paid)).toEqual([false, true]);
   });
 
+  it.each([
+    { path: "a fresh challenge", primed: false },
+    { path: "a cached challenge", primed: true },
+  ])(
+    "does not report a payment sent when the call ended while signing $path",
+    async ({ primed }) => {
+      const gw = fakeGateway();
+      const onPaymentSent = vi.fn();
+      const caller = new AbortController();
+      const client = testClient();
+      const pay = createPayFetchWithPreAuth(gw.fn, client, undefined, {
+        estimateAmount: () => "1000",
+        onPaymentSent,
+      });
+      if (primed) await pay(URL, { method: "POST", body: body() });
+      expect(onPaymentSent).toHaveBeenCalledTimes(primed ? 1 : 0);
+
+      const sign = client.createPaymentPayload.bind(client);
+      vi.spyOn(client, "createPaymentPayload").mockImplementation(async (terms) => {
+        const payload = await sign(terms);
+        caller.abort(); // a slow RPC: the per-model timeout fires before signing ends
+        return payload;
+      });
+      await pay(URL, { method: "POST", body: body(), signal: caller.signal }).catch(() => {});
+
+      expect(onPaymentSent).toHaveBeenCalledTimes(primed ? 1 : 0);
+    },
+  );
+
   it("disables pre-auth entirely when no estimator is provided (never underpays)", async () => {
     const gw = fakeGateway();
     const pay = createPayFetchWithPreAuth(gw.fn, testClient(), undefined, {}); // no estimateAmount
