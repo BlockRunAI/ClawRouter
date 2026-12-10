@@ -4,6 +4,50 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.347 — December 9, 2026
+
+Spend limits now cover several cases where money could move uncounted, past a
+cap, or twice for one request.
+
+### Fixed
+
+- **Parallel payments are each counted.** Requests that reused one cached 402
+  at the same time shared a single budget hold, so one was recorded and the
+  others were not. Each payment now signs its own copy of the terms.
+- **An unreadable `spending.json` stops billing on the API-key rail too.**
+  Startup said every paid request would be refused, but API-key calls still
+  went through with no cap. They are now refused; free models and free reads
+  still work.
+- **A charged failure is not paid for again.** When the gateway has already
+  settled a payment and the model then fails, it answers `502` with
+  `payment_status: "charged"`. The proxy treated that as an ordinary error and
+  paid again for the retry or the next fallback model. It now ends the request
+  and returns the gateway's answer. An ordinary 502 keeps its retry and
+  fallback.
+- **Polymarket withdrawals and orders stay counted when the reply is lost.** A
+  signed withdrawal or order can still execute after a timeout or a server
+  error, but its amount was put back into the budget. It is now released only
+  when nothing was signed, or the answer proves a refusal. Otherwise it stays
+  counted, and the error says what to check before retrying.
+- **A cost cap on `/v1/messages` prices the model the gateway will run.** The
+  name was read through ClawRouter's own aliases, so `deepseek-v4-pro` counted
+  as free while the gateway billed the paid model. Anthropic's own spellings
+  (`claude-sonnet-4-6`, `claude-sonnet-4-5-20250929`) had no price at all.
+- **`clawrouter doctor` obeys your spend limits with an API key.** Its analysis
+  call went out without checking them.
+
+### Security
+
+- **Payment terms that name split recipients are refused.** x402 2.33 can sign
+  a Solana payment that also pays further recipients (`extra.splits`), which
+  the payee allow and block lists never see.
+
+### Changed
+
+- **Dependencies:** `@x402/*` 2.33.0, `@blockrun/llm` 4.9.0, viem 2.58.10.
+
+---
+
 ## v0.12.346 — December 6, 2026
 
 ### Added

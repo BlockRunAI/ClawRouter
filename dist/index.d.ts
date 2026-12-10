@@ -1154,7 +1154,10 @@ type JobPollScope = {
  * Reservations are keyed on the `selectedRequirements` object, which
  * `@x402/core` passes by reference to the before / after / failure hooks of
  * the same `createPaymentPayload` call, so concurrent payments never settle
- * each other's reservation.
+ * each other's reservation. That holds only while every call signs its own
+ * terms object: `selectedRequirements` is an element of the `accepts` array
+ * the caller passed in, so a caller that reuses one `PaymentRequired` across
+ * calls (the pre-auth cache) must hand each call a copy.
  *
  * `options.jobScope` returns the request's `JobPollScope`. It exists for the
  * status polls of an async media job, which are NOT new charges: each pending
