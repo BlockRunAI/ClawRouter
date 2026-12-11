@@ -6456,10 +6456,15 @@ async function proxyRequest(
             "gpt-image-2.6-sunburst": "openai/gpt-image-2.6-sunburst",
             "nano-banana": "google/nano-banana",
             "banana-2": "google/nano-banana-2",
+            "nano-banana-2": "google/nano-banana-2",
             "banana-2-lite": "google/nano-banana-2-lite",
+            "nano-banana-2-lite": "google/nano-banana-2-lite",
             "banana-2.1": "google/nano-banana-2.1",
+            "nano-banana-2.1": "google/nano-banana-2.1",
             "banana-3": "google/nano-banana-3",
+            "nano-banana-3": "google/nano-banana-3",
             "banana-pro": "google/nano-banana-pro",
+            "nano-banana-pro": "google/nano-banana-pro",
           };
           img2imgModel = IMG2IMG_ALIASES[raw] ?? raw;
           img2imgPrompt = img2imgPrompt.replace(/--model\s+\S+/, "").trim();
