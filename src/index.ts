@@ -1413,6 +1413,7 @@ export function buildImageGenerationProvider(): ImageGenerationProviderPlugin {
       "google/nano-banana-2",
       "google/nano-banana-2-lite",
       "google/nano-banana-2.1",
+      "google/nano-banana-3",
       "google/nano-banana-pro",
       "openai/gpt-image-2",
       "openai/gpt-image-2.5-flare",

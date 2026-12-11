@@ -107,6 +107,12 @@ describe("/cr-imagegen model aliases", () => {
     expect(IMAGE_MODEL_ALIASES["banana-2"]).toBe("google/nano-banana-2");
   });
 
+  it("pins Nano Banana 3 by name, at 1K and 2K", () => {
+    expect(IMAGE_MODEL_ALIASES["banana-3"]).toBe("google/nano-banana-3");
+    expect(IMAGE_MODEL_ALIASES["nano-banana-3"]).toBe("google/nano-banana-3");
+    expect(IMAGE_MODEL_ALIASES["banana"]).toBe("google/nano-banana");
+  });
+
   it("leaves bare grok-imagine on the $0.02 model — 2.0 is an explicit pin at 2x", () => {
     expect(IMAGE_MODEL_ALIASES["grok-imagine"]).toBe("xai/grok-imagine-image");
     expect(IMAGE_MODEL_ALIASES["grok-imagine-2"]).toBe("xai/grok-imagine-image-2.0");

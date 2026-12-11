@@ -57,6 +57,7 @@ The returned URL is a publicly hosted image, ready to use in Telegram, Discord, 
 | `google/nano-banana-2`          | `banana-2`         | $0.09/image        | 1024×1024                                                                             | Google Nano Banana 2          |
 | `google/nano-banana-2-lite`     | `banana-2-lite`    | $0.05/image        | 1024×1024                                                                             | Google Nano Banana 2 Lite     |
 | `google/nano-banana-2.1`        | `banana-2.1`       | $0.07/image        | 1024×1024                                                                             | Google Nano Banana 2.1        |
+| `google/nano-banana-3`          | `banana-3`         | $0.07–$0.09/image  | 1024×1024, 2048×2048                                                                  | Google Nano Banana 3 (Base only for now; not on Solana or Arc yet) |
 | `google/nano-banana-pro`        | `banana-pro`       | $0.10–$0.15/image  | 1024×1024, 2048×2048, 4096×4096                                                       | Google Gemini Pro             |
 | `openai/gpt-image-2`            | `gpt-image-2`      | $0.06–$0.12/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2            |
 | `openai/gpt-image-2.5-flare`    | `flare`            | $0.28–$0.56/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2.5 Flare    |
@@ -110,7 +111,7 @@ Edit an existing image using AI. Route via ClawRouter proxy (`http://localhost:8
 
 | Field    | Type     | Required | Description                                                                                                                                                                                                                                    |
 | -------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `model`  | `string` | No       | Model ID (default: `openai/gpt-image-2`). Also `openai/gpt-image-2.5-sunburst`, `openai/gpt-image-2.6-sunburst`, `google/nano-banana`, `google/nano-banana-2`, `google/nano-banana-2-lite`, `google/nano-banana-2.1`, `google/nano-banana-pro` |
+| `model`  | `string` | No       | Model ID (default: `openai/gpt-image-2`). Also `openai/gpt-image-2.5-sunburst`, `openai/gpt-image-2.6-sunburst`, `google/nano-banana`, `google/nano-banana-2`, `google/nano-banana-2-lite`, `google/nano-banana-2.1`, `google/nano-banana-3`, `google/nano-banana-pro` |
 | `prompt` | `string` | Yes      | Text description of the edit to apply                                                                                                                                                                                                          |
 | `image`  | `string` | Yes      | Source image — see **Image input formats** below                                                                                                                                                                                               |
 | `mask`   | `string` | No       | Mask image (white = area to edit) — same formats as `image`                                                                                                                                                                                    |
@@ -370,7 +371,7 @@ When using ClawRouter with OpenClaw, generate and edit images directly from any 
 | --------- | ------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `--image` | _(required)_  | Local image file path (supports `~/`)                                                                                       |
 | `--mask`  | _(none)_      | Mask image (white = area to edit)                                                                                           |
-| `--model` | `gpt-image-2` | `gpt-image-2`, `sunburst`, `gpt-image-2.6-sunburst`, `nano-banana`, `banana-2`, `banana-2-lite`, `banana-2.1`, `banana-pro` |
+| `--model` | `gpt-image-2` | `gpt-image-2`, `sunburst`, `gpt-image-2.6-sunburst`, `nano-banana`, `banana-2`, `banana-2-lite`, `banana-2.1`, `banana-3`, `banana-pro` |
 | `--size`  | `1024x1024`   | Output size                                                                                                                 |
 
 ### Model shorthands
@@ -381,6 +382,7 @@ When using ClawRouter with OpenClaw, generate and edit images directly from any 
 | `banana-2`, `nano-banana-2`            | `google/nano-banana-2`          |
 | `banana-2-lite`, `nano-banana-2-lite`  | `google/nano-banana-2-lite`     |
 | `banana-2.1`, `nano-banana-2.1`        | `google/nano-banana-2.1`        |
+| `banana-3`, `nano-banana-3`            | `google/nano-banana-3`          |
 | `banana-pro`, `nano-banana-pro`        | `google/nano-banana-pro`        |
 | `gpt-image`, `gpt-image-2`             | `openai/gpt-image-2`            |
 | `flare`, `gpt-image-2.5-flare`         | `openai/gpt-image-2.5-flare`    |
