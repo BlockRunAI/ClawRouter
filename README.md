@@ -357,12 +357,12 @@ Edit existing images with `/img2img`:
 /img2img --image ./cat.jpg --mask ./mask.png remove the background
 ```
 
-| Option            | Required | Description                                                                                                                                                     |
-| ----------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--image <path>`  | Yes      | Local image file path (supports `~/`)                                                                                                                           |
-| `--mask <path>`   | No       | Mask image (white = area to edit)                                                                                                                               |
+| Option            | Required | Description                                                                                                                                                                 |
+| ----------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--image <path>`  | Yes      | Local image file path (supports `~/`)                                                                                                                                       |
+| `--mask <path>`   | No       | Mask image (white = area to edit)                                                                                                                                           |
 | `--model <model>` | No       | `gpt-image-2` (default), `sunburst`, `gpt-image-2.6-sunburst`, `nano-banana`, `banana-2`, `banana-2-lite`, `banana-2.1`, `banana-3`, `banana-pro` — `--mask` is OpenAI-only |
-| `--size <WxH>`    | No       | Output size (default: `1024x1024`)                                                                                                                              |
+| `--size <WxH>`    | No       | Output size (default: `1024x1024`)                                                                                                                                          |
 
 **API endpoint:** `POST http://localhost:8402/v1/images/image2image` — see [full docs](docs/image-generation.md#post-v1imagesimage2image).
 
