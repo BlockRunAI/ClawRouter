@@ -51,24 +51,24 @@ The returned URL is a publicly hosted image, ready to use in Telegram, Discord, 
 
 ## Models & Pricing
 
-| Model ID                        | Shorthand          | Price              | Sizes                                                                                 | Provider                                                           |
-| ------------------------------- | ------------------ | ------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `google/nano-banana`            | `nano-banana`      | $0.05/image        | 1024×1024                                                                             | Google Gemini Flash                                                |
-| `google/nano-banana-2`          | `banana-2`         | $0.09/image        | 1024×1024                                                                             | Google Nano Banana 2                                               |
-| `google/nano-banana-2-lite`     | `banana-2-lite`    | $0.05/image        | 1024×1024                                                                             | Google Nano Banana 2 Lite                                          |
-| `google/nano-banana-2.1`        | `banana-2.1`       | $0.07/image        | 1024×1024                                                                             | Google Nano Banana 2.1                                             |
-| `google/nano-banana-3`          | `banana-3`         | $0.07–$0.09/image  | 1024×1024, 2048×2048                                                                  | Google Nano Banana 3 (Base only for now; not on Solana or Arc yet) |
-| `google/nano-banana-pro`        | `banana-pro`       | $0.10–$0.15/image  | 1024×1024, 2048×2048, 4096×4096                                                       | Google Gemini Pro                                                  |
-| `openai/gpt-image-2`            | `gpt-image-2`      | $0.06–$0.12/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2                                                 |
-| `openai/gpt-image-2.5-flare`    | `flare`            | $0.28–$0.56/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2.5 Flare                                         |
-| `openai/gpt-image-2.5-sunburst` | `sunburst`         | $0.28–$0.56/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2.5 Sunburst                                      |
-| `openai/gpt-image-2.6-flare`    | —                  | $0.28–$0.56/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2.6 Flare                                         |
-| `openai/gpt-image-2.6-sunburst` | —                  | $0.28–$0.56/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2.6 Sunburst                                      |
-| `bytedance/seedream-5-pro`      | `seedream`         | $0.045–$0.09/image | 1024×1024, 1280×720, 2048×1024, 2048×2048, 2304×1728, 1728×2304, 2848×1600, 1600×2848 | ByteDance Seedream 5                                               |
-| `xai/grok-imagine-image`        | `grok-imagine`     | $0.02/image        | 1024×1024                                                                             | xAI Grok Imagine                                                   |
-| `xai/grok-imagine-image-2.0`    | `grok-imagine-2`   | $0.04/image        | 1024×1024                                                                             | xAI Grok Imagine 2.0                                               |
-| `xai/grok-imagine-image-pro`    | `grok-imagine-pro` | $0.07/image        | 1024×1024                                                                             | xAI Grok Imagine Pro                                               |
-| `zai/cogview-4`                 | `cogview`          | $0.015–$0.02/image | 512×512, 768×768, 1024×1024, 768×1344, 1344×768, 1440×1440                            | Zhipu CogView-4                                                    |
+| Model ID                        | Shorthand          | Price              | Sizes                                                                                 | Provider                      |
+| ------------------------------- | ------------------ | ------------------ | ------------------------------------------------------------------------------------- | ----------------------------- |
+| `google/nano-banana`            | `nano-banana`      | $0.05/image        | 1024×1024                                                                             | Google Gemini Flash           |
+| `google/nano-banana-2`          | `banana-2`         | $0.09/image        | 1024×1024                                                                             | Google Nano Banana 2          |
+| `google/nano-banana-2-lite`     | `banana-2-lite`    | $0.05/image        | 1024×1024                                                                             | Google Nano Banana 2 Lite     |
+| `google/nano-banana-2.1`        | `banana-2.1`       | $0.07/image        | 1024×1024                                                                             | Google Nano Banana 2.1        |
+| `google/nano-banana-3`          | `banana-3`         | $0.07–$0.09/image  | 1024×1024, 2048×2048                                                                  | Google Nano Banana 3          |
+| `google/nano-banana-pro`        | `banana-pro`       | $0.10–$0.15/image  | 1024×1024, 2048×2048, 4096×4096                                                       | Google Gemini Pro             |
+| `openai/gpt-image-2`            | `gpt-image-2`      | $0.06–$0.12/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2            |
+| `openai/gpt-image-2.5-flare`    | `flare`            | $0.28–$0.56/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2.5 Flare    |
+| `openai/gpt-image-2.5-sunburst` | `sunburst`         | $0.28–$0.56/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2.5 Sunburst |
+| `openai/gpt-image-2.6-flare`    | —                  | $0.28–$0.56/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2.6 Flare    |
+| `openai/gpt-image-2.6-sunburst` | —                  | $0.28–$0.56/image  | 1024×1024, 1536×1024, 1024×1536                                                       | OpenAI GPT Image 2.6 Sunburst |
+| `bytedance/seedream-5-pro`      | `seedream`         | $0.045–$0.09/image | 1024×1024, 1280×720, 2048×1024, 2048×2048, 2304×1728, 1728×2304, 2848×1600, 1600×2848 | ByteDance Seedream 5          |
+| `xai/grok-imagine-image`        | `grok-imagine`     | $0.02/image        | 1024×1024                                                                             | xAI Grok Imagine              |
+| `xai/grok-imagine-image-2.0`    | `grok-imagine-2`   | $0.04/image        | 1024×1024                                                                             | xAI Grok Imagine 2.0          |
+| `xai/grok-imagine-image-pro`    | `grok-imagine-pro` | $0.07/image        | 1024×1024                                                                             | xAI Grok Imagine Pro          |
+| `zai/cogview-4`                 | `cogview`          | $0.015–$0.02/image | 512×512, 768×768, 1024×1024, 768×1344, 1344×768, 1440×1440                            | Zhipu CogView-4               |
 
 Default model: `google/nano-banana`.
 
