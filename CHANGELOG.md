@@ -4,6 +4,50 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.350 — December 11, 2026
+
+### Added
+
+- **Nano Banana 3** (`google/nano-banana-3`): Google's newest Nano Banana,
+  with thinking, at $0.07 an image at 1024x1024 and $0.09 at 2048x2048. It
+  generates and edits, and is in the OpenClaw image picker, the image tools
+  and the image docs. In a chat message, `/cr-imagegen --model banana-3` and
+  `/img2img --model banana-3` (or `nano-banana-3`) pin it. The `/cr-imagegen`
+  command OpenClaw registers, the `image_edit` tool and the API take the full
+  id `google/nano-banana-3`. Base only for now: Solana and Arc do not list
+  it yet.
+
+### Fixed
+
+- **`/img2img --model` takes the long Nano Banana names.** Only the
+  `banana-*` shorthands were mapped, so `nano-banana-2`, `nano-banana-2.1`,
+  `nano-banana-pro` and the like went upstream unresolved and were estimated
+  at the default price. They now resolve to the model you named.
+
+### Removed
+
+- **Xiaomi MiMo V2.5 and MiMo V2.5 Pro** are retired: no provider has served
+  them since 2026-12-11, and the gateways send both to DeepSeek V4.1 Flash
+  ($0.14/$0.28, the same 1M context, output capped at 65,536 tokens where
+  MiMo allowed 131,072). `mimo`, `mimo-v2.5`, `mimo-v2.5-pro`, `mimo-vision`
+  and `xiaomi` now resolve to `deepseek/deepseek-v4.1-flash` directly, so
+  ClawRouter quotes and logs the model that answers instead of MiMo. Both
+  leave the model picker and the README table; a full `xiaomi/` id is still
+  priced. router-core `cc1b561` drops MiMo V2.5 from the tool-call
+  fallbacks, so the router no longer hands a tool turn to it.
+
+### Changed
+
+- **Model counts** follow blockrun's published numbers: 90 chat models (was
+  93), 9 free, and 16 image models with Nano Banana 3.
+- **Development:** OpenClaw is no longer a devDependency. Its tree was more
+  than half of the locked packages and most of the Dependabot alerts,
+  including a vulnerable `tar`. Nothing changes for installs; the scanner
+  test runs against `openclaw@latest` in Docker, or a global install
+  locally.
+
+---
+
 ## v0.12.349 — December 9, 2026
 
 ### Fixed
