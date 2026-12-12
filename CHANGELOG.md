@@ -10,10 +10,12 @@ All notable changes to ClawRouter.
 
 - **Nano Banana 3** (`google/nano-banana-3`): Google's newest Nano Banana,
   with thinking, at $0.07 an image at 1024x1024 and $0.09 at 2048x2048. It
-  generates and edits, in the OpenClaw image picker, `/cr-imagegen`,
-  `/img2img`, the `image_edit` tool and the image docs. Pin it with
-  `banana-3` or `nano-banana-3`. Base only for now: Solana and Arc do not
-  list it yet.
+  generates and edits, and is in the OpenClaw image picker, the image tools
+  and the image docs. In a chat message, `/cr-imagegen --model banana-3` and
+  `/img2img --model banana-3` (or `nano-banana-3`) pin it. The `/cr-imagegen`
+  command OpenClaw registers, the `image_edit` tool and the API take the full
+  id `google/nano-banana-3`. Base only for now: Solana and Arc do not list
+  it yet.
 
 ### Fixed
 
