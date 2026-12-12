@@ -2,8 +2,8 @@
   "$schema": "https://blockrun.ai/brand/numbers.schema.json",
   "version": 1,
   "models": {
-    "chatVisible": 90,
-    "totalVisible": 122,
+    "chatVisible": 91,
+    "totalVisible": 123,
     "free": 9,
     "freeWithheld": 31,
     "image": 16,
@@ -11,14 +11,14 @@
     "music": 4,
     "speech": 4,
     "soundfx": 1,
-    "withFallback": 32,
-    "withFallbackAllEntries": 73
+    "withFallback": 33,
+    "withFallbackAllEntries": 74
   },
   "clawrouter": {
     "dimensions": 15,
     "tiers": 4,
     "profiles": 4,
-    "aliases": 327
+    "aliases": 329
   },
   "mcp": {
     "tools": 21,

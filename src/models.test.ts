@@ -771,6 +771,53 @@ describe("router-core 53fe783 tool fallbacks (GPT-6.2 Astra, Gemini 4 Neon and H
   });
 });
 
+describe("GPT-6.3 Astra (router-core ccd2d00 tool fallback)", () => {
+  // blockrun src/lib/models.ts, listed 2026-12-11: $8/$40 (6.2 Astra's
+  // price), 1.05M context, 128K output, reasoning + vision + tools.
+  // router-core ccd2d00 gives it 6.2 Astra's rung in the verified tool
+  // fallbacks, so it is a rescue candidate the cost cap has to price.
+  const id = "openai/gpt-6.3-astra";
+
+  it("is carried at gateway pricing so the cost cap sees it", () => {
+    const m = BLOCKRUN_MODELS.find((x) => x.id === id);
+    expect(m).toMatchObject({
+      name: "GPT-6.3 Astra",
+      inputPrice: 8,
+      outputPrice: 40,
+      contextWindow: 1_050_000,
+      maxOutput: 128_000,
+      reasoning: true,
+      vision: true,
+      agentic: true,
+      toolCalling: true,
+    });
+    expect(m?.deprecated).toBeUndefined();
+  });
+
+  it("agrees with router-core's capability row", () => {
+    expect(DEFAULT_MODEL_CAPABILITIES[id]).toMatchObject({
+      contextWindow: 1_050_000,
+      maxOutputTokens: 128_000,
+      supportsTools: true,
+      supportsVision: true,
+    });
+  });
+
+  it("is pinnable and listed in the picker just ahead of GPT-6.2 Astra", () => {
+    expect(resolveModelAlias("gpt-6.3-astra")).toBe(id);
+    expect(resolveModelAlias("gpt-6-3-astra")).toBe(id);
+    expect(resolveModelAlias(id)).toBe(id);
+    expect(TOP_MODELS).toContain(id);
+    expect(TOP_MODELS).toContain("openai/gpt-6.2-astra");
+    expect(TOP_MODELS.indexOf(id)).toBe(TOP_MODELS.indexOf("openai/gpt-6.2-astra") - 1);
+  });
+
+  it("leaves GPT-6.2 Astra pinned to 6.2", () => {
+    expect(resolveModelAlias("gpt-6.2-astra")).toBe("openai/gpt-6.2-astra");
+    expect(resolveModelAlias("gpt-6-2-astra")).toBe("openai/gpt-6.2-astra");
+  });
+});
+
 describe("GPT-6.1 Terra (router-core 92f77ec tool fallback)", () => {
   // blockrun src/lib/models.ts, listed 2026-11-27: $1/$5, 1.05M context,
   // 128K output, reasoning + vision. router-core 92f77ec tool-verified it, so
