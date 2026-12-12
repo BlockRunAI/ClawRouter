@@ -160,8 +160,8 @@ cap, or twice for one request.
   and even its long-context rate (over 100K prompt tokens) is half of 4.5's,
   so nobody who typed `haiku` can be billed more. 4.5 keeps its own pins:
   `haiku-4`, `haiku-4.5`, `haiku-4-5`, `anthropic/claude-haiku-4-5`.
-- **Model counts** follow blockrun's published numbers: <!-- br:models.chatVisible -->93<!-- /br:models.chatVisible --> chat models,
-  <!-- br:models.free -->9<!-- /br:models.free --> free. The weekly brand-sync had been refreshing them on
+- **Model counts** follow blockrun's published numbers: 93 chat models,
+  9 free. The weekly brand-sync had been refreshing them on
   branches it cannot open PRs from, so main had stayed on 91 / 8 since
   November.
 - **One map from `free/` names to gateway ids.** The proxy and the catalog

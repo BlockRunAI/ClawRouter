@@ -2107,6 +2107,12 @@ const IMAGE_PRICING: Record<string, { default: number; sizes?: Record<string, nu
   // its default 1024x1024. Lite is priced like nano-banana; 2.1 adds thinking.
   "google/nano-banana-2-lite": { default: 0.05, sizes: { "1024x1024": 0.05 } },
   "google/nano-banana-2.1": { default: 0.07, sizes: { "1024x1024": 0.07 } },
+  // Nano Banana 3 (blockrun f29672ee, IMAGE-081, 2026-12-10): 1K $0.07, 2K
+  // $0.09. Google also draws 4K/8K; blockrun does not list them until timed.
+  "google/nano-banana-3": {
+    default: 0.07,
+    sizes: { "1024x1024": 0.07, "2048x2048": 0.09 },
+  },
   "google/nano-banana-pro": {
     default: 0.1,
     sizes: { "1024x1024": 0.1, "2048x2048": 0.1, "4096x4096": 0.15 },
@@ -2204,6 +2210,8 @@ export const IMAGE_MODEL_ALIASES: Record<string, string> = Object.freeze({
   "nano-banana-2-lite": "google/nano-banana-2-lite",
   "banana-2.1": "google/nano-banana-2.1",
   "nano-banana-2.1": "google/nano-banana-2.1",
+  "banana-3": "google/nano-banana-3",
+  "nano-banana-3": "google/nano-banana-3",
   "banana-pro": "google/nano-banana-pro",
   "nano-banana-pro": "google/nano-banana-pro",
   "grok-imagine": "xai/grok-imagine-image",
@@ -6172,6 +6180,7 @@ async function proxyRequest(
             "  banana-2          Google Nano Banana 2 — $0.09/image",
             "  banana-2-lite     Google Nano Banana 2 Lite — $0.05/image",
             "  banana-2.1        Google Nano Banana 2.1 — $0.07/image",
+            "  banana-3          Google Nano Banana 3 — $0.07/image ($0.09 at 2048x2048)",
             "  banana-pro        Google Gemini Pro — $0.10/image (up to 4K)",
             "  gpt-image-2       OpenAI GPT Image 2 — $0.06/image (alias: gpt-image)",
             "  flare             OpenAI GPT Image 2.5 Flare (fast) — $0.28/image",
@@ -6447,9 +6456,15 @@ async function proxyRequest(
             "gpt-image-2.6-sunburst": "openai/gpt-image-2.6-sunburst",
             "nano-banana": "google/nano-banana",
             "banana-2": "google/nano-banana-2",
+            "nano-banana-2": "google/nano-banana-2",
             "banana-2-lite": "google/nano-banana-2-lite",
+            "nano-banana-2-lite": "google/nano-banana-2-lite",
             "banana-2.1": "google/nano-banana-2.1",
+            "nano-banana-2.1": "google/nano-banana-2.1",
+            "banana-3": "google/nano-banana-3",
+            "nano-banana-3": "google/nano-banana-3",
             "banana-pro": "google/nano-banana-pro",
+            "nano-banana-pro": "google/nano-banana-pro",
           };
           img2imgModel = IMG2IMG_ALIASES[raw] ?? raw;
           img2imgPrompt = img2imgPrompt.replace(/--model\s+\S+/, "").trim();
@@ -6472,6 +6487,7 @@ async function proxyRequest(
           "  banana-2         Google Nano Banana 2 — $0.09/image (no --mask)",
           "  banana-2-lite    Google Nano Banana 2 Lite — $0.05/image (no --mask)",
           "  banana-2.1       Google Nano Banana 2.1 — $0.07/image (no --mask)",
+          "  banana-3         Google Nano Banana 3 — $0.07/image, $0.09 at 2048x2048 (no --mask)",
           "  banana-pro       Google Gemini Pro — $0.10/image (no --mask)",
           "",
           "Examples:",

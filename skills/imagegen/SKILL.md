@@ -61,6 +61,7 @@ Display inline: `![generated image](http://localhost:8402/images/abc123.png)`
 | `banana-2`               | `google/nano-banana-2`          | 1024×1024                       | Gemini 3.1 Flash imagegen — sharper than nano-banana at 1K                                                                                                              |
 | `banana-2-lite`          | `google/nano-banana-2-lite`     | 1024×1024                       | Gemini 3.1 Flash Lite imagegen — the lowest-cost Nano Banana                                                                                                            |
 | `banana-2.1`             | `google/nano-banana-2.1`        | 1024×1024                       | Nano Banana 2.1 — newer Flash-tier model with thinking                                                                                                                  |
+| `banana-3`               | `google/nano-banana-3`          | 1024×1024, 2048×2048            | Nano Banana 3 — newest Nano Banana, with thinking; $0.07 at 1K, $0.09 at 2K; Base only for now (not on Solana or Arc yet)                                               |
 | `banana-pro`             | `google/nano-banana-pro`        | 1024×1024, 2048×2048, 4096×4096 | High-res, large format                                                                                                                                                  |
 | `gpt-image-2`            | `openai/gpt-image-2`            | 1024×1024, 1536×1024, 1024×1536 | Photorealistic, reasoning-driven, text rendering (slow — proxy polls up to 5min); default edit model, takes a `mask`; `gpt-image` and legacy `dalle` aliases route here |
 | `flare`                  | `openai/gpt-image-2.5-flare`    | 1024×1024, 1536×1024, 1024×1536 | GPT Image 2.5, fast — top OpenAI quality, caller can pick `quality` at a flat price                                                                                     |
@@ -125,7 +126,7 @@ Response is identical to generation:
 }
 ```
 
-**Supported models for editing:** `openai/gpt-image-2` (default), `openai/gpt-image-2.5-sunburst`, `openai/gpt-image-2.6-sunburst`, `google/nano-banana`, `google/nano-banana-2`, `google/nano-banana-2-lite`, `google/nano-banana-2.1`, `google/nano-banana-pro`. `mask` works with the OpenAI models only. Neither Flare can edit.
+**Supported models for editing:** `openai/gpt-image-2` (default), `openai/gpt-image-2.5-sunburst`, `openai/gpt-image-2.6-sunburst`, `google/nano-banana`, `google/nano-banana-2`, `google/nano-banana-2-lite`, `google/nano-banana-2.1`, `google/nano-banana-3`, `google/nano-banana-pro`. `mask` works with the OpenAI models only. Neither Flare can edit.
 
 ---
 
