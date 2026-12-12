@@ -36,7 +36,7 @@ import {
   syncBlockrunModelPolicyAllow,
 } from "./openclaw-model-policy.js";
 import { blockrunProvider, setActiveProxy } from "./provider.js";
-import { startProxy, getProxyPort } from "./proxy.js";
+import { startProxy, getProxyPort, resolveImageModelAlias } from "./proxy.js";
 import {
   isValidApiKey,
   maskApiKey,
@@ -2321,10 +2321,13 @@ const plugin: OpenClawPluginDefinition = {
         const parsed = parseGenArgs(ctx.args ?? "");
         if (!parsed.prompt) {
           return {
-            text: "Usage: `/cr-imagegen <prompt> [--model=<alias>] [--size=1024x1024] [--n=1]`\n\nAliases: `nano-banana` (default), `banana-2` (Gemini 3.1 Flash quality), `banana-pro`, `dalle`, `gpt-image`, `flux`, `grok-imagine`, `grok-imagine-pro`, `cogview`.",
+            text: "Usage: `/cr-imagegen <prompt> [--model=<alias>] [--size=1024x1024] [--n=1]`\n\nAliases: `nano-banana` (default), `banana-2`, `banana-2-lite`, `banana-2.1`, `banana-3`, `banana-pro`, `gpt-image`, `flare`, `sunburst`, `seedream`, `grok-imagine`, `grok-imagine-pro`, `cogview`.",
           };
         }
-        const model = resolveModelAlias(parsed.model ?? "nano-banana");
+        // The image shorthand map, the same one the chat-message /cr-imagegen
+        // uses: the chat-model map knew only the older banana names, so
+        // `banana-3` and the rest went upstream as typed.
+        const model = resolveImageModelAlias(parsed.model ?? "nano-banana");
         const port = getProxyPort();
         try {
           const resp = await fetch(`http://127.0.0.1:${port}/v1/images/generations`, {
