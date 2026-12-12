@@ -167,6 +167,11 @@ export const MODEL_ALIASES: Record<string, string> = {
   // Explicit pin only, same rule as above.
   "gpt-6.2-astra": "openai/gpt-6.2-astra",
   "gpt-6-2-astra": "openai/gpt-6.2-astra",
+  // GPT-6.3 Astra (blockrun 2026-12-11): the newest flagship at 6.2 Astra's
+  // $8/$40. Explicit pin only, same rule as above; `gpt-6.2-astra` still pins
+  // 6.2.
+  "gpt-6.3-astra": "openai/gpt-6.3-astra",
+  "gpt-6-3-astra": "openai/gpt-6.3-astra",
   "gpt-5.5": "openai/gpt-5.5",
   "gpt-5.5-pro": "openai/gpt-5.5-pro",
   // ChatGPT Instant. `chat-latest` is a rolling upstream id — pinning it means
@@ -969,12 +974,34 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     toolCalling: true,
   },
   {
+    // GPT-6.3 Astra (blockrun 2026-12-11): OpenAI's newest flagship at GPT-6.2
+    // Astra's $8/$40 (cached input $0.40, cache write $10), 1.05M/128K,
+    // reasoning + vision + tools, same request contract as 6.2 Astra.
+    // Catalogued because router-core ccd2d00 gives it 6.2 Astra's rung in the
+    // verified tool fallbacks: an uncatalogued candidate skips the balance
+    // check and maxCostPerRun. Long tier (>272K prompt: $16/$60 for the whole
+    // request) is telemetry only, as on the rest of the family — the charge
+    // is 402. The gateways fall back to gpt-6.2-astra.
+    id: "openai/gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    version: "6.3",
+    inputPrice: 8.0,
+    outputPrice: 40.0,
+    contextWindow: 1050000,
+    maxOutput: 128000,
+    reasoning: true,
+    vision: true,
+    agentic: true,
+    toolCalling: true,
+  },
+  {
     // GPT-6.2 Astra (blockrun 2026-11-17, knowledge to 2026-05): the GPT-6.2
     // flagship at $8/$40 (cached input $0.40), 1.05M/128K, reasoning + vision
-    // + tools. Catalogued because router-core 53fe783 lists it among the
-    // verified tool fallbacks: an uncatalogued candidate skips the balance
-    // check and maxCostPerRun. Long tier (>272K prompt: $16/$60) is telemetry
-    // only, as on the rest of the family — the charge is 402.
+    // + tools. Router-core 53fe783 made it a verified tool fallback; ccd2d00
+    // hands that rung to gpt-6.3-astra. It stays catalogued: still served,
+    // pinnable, and the gateways' fallback for 6.3 Astra. Long tier (>272K
+    // prompt: $16/$60) is telemetry only, as on the rest of the family — the
+    // charge is 402.
     id: "openai/gpt-6.2-astra",
     name: "GPT-6.2 Astra",
     version: "6.2",

@@ -81,7 +81,7 @@ describe("router chain models are in the local catalog", () => {
 
   it("can price every model router-core may rescue a tool turn with", () => {
     // Outside the tier chains, router-core's portfolio strategy appends its
-    // verified tool fallbacks (gemini-4-hydrogen, gpt-6.2-astra, ...) when a
+    // verified tool fallbacks (gemini-4-hydrogen, gpt-6.3-astra, ...) when a
     // tool-required turn runs out of chain candidates. That list is not
     // exported, but every entry carries a DEFAULT_MODEL_CAPABILITIES row, so
     // pricing every capability row covers it. Same fail-open as above.
