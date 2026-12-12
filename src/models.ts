@@ -267,9 +267,9 @@ export const MODEL_ALIASES: Record<string, string> = {
   // deepseek-v4.1-flash; vision is opt-in via these pins.
   "deepseek-vision": "deepseek/deepseek-v4-flash-vision-exp",
   "v4-flash-vision": "deepseek/deepseek-v4-flash-vision-exp",
-  // Xiaomi MiMo V2.5 — the natively multimodal SKU, distinct from mimo-v2.5-pro
-  // (text-only upstream). `mimo` stays on the Pro entry it has always named.
-  "mimo-vision": "xiaomi/mimo-v2.5",
+  // Xiaomi MiMo V2.5 was retired 2026-12-11 (see the Xiaomi shorthands below);
+  // this pin follows the gateway redirect to DeepSeek V4.1 Flash.
+  "mimo-vision": "deepseek/deepseek-v4.1-flash",
   "qwen-3.7-max": "qwen/qwen3.7-max",
   "qwen3-7-max": "qwen/qwen3.7-max",
   // Plus/Flash tiers (2026-08-03) — explicit pins, same rule as Max.
@@ -293,18 +293,17 @@ export const MODEL_ALIASES: Record<string, string> = {
   // max_tokens can come back with no content.
   hy4: "tencent/hy4-preview",
   "hy4-preview": "tencent/hy4-preview",
-  mimo: "xiaomi/mimo-v2.5-pro",
-  "mimo-v2.5-pro": "xiaomi/mimo-v2.5-pro",
-  // RETARGETED 2026-08-30, Pro -> the real thing. This key used to point at
-  // `xiaomi/mimo-v2.5-pro`, which was harmless while no model owned the name —
-  // but blockrun then listed an actual `xiaomi/mimo-v2.5`, a DIFFERENT and
-  // natively-multimodal SKU at $0.14/$0.28 against Pro's $0.435/$0.87. Leaving
-  // it would have billed 3x for the text-only model when the caller named the
-  // cheaper multimodal one. (The key itself is safe: it is not equal to the
-  // catalog id, so it shadows nothing — the rule that bans `opus-5`-style keys
-  // does not apply to a bare shorthand.)
-  "mimo-v2.5": "xiaomi/mimo-v2.5",
-  xiaomi: "xiaomi/mimo-v2.5-pro",
+  // No provider serves Xiaomi MiMo V2.5 or V2.5 Pro since 2026-12-11
+  // (OpenRouter, their only upstream, lists zero endpoints). The gateways
+  // redirect both to DeepSeek V4.1 Flash, the owner-approved target (blockrun
+  // CAT-025b): the same 1M window, output capped at 65,536 where MiMo allowed
+  // 131,072. The shorthands follow the redirect instead of chaining through it,
+  // like the o-series above; the catalog entries below carry `deprecated`.
+  // (`mimo-v2.5` is not equal to a catalog id, so it shadows nothing.)
+  mimo: "deepseek/deepseek-v4.1-flash",
+  "mimo-v2.5-pro": "deepseek/deepseek-v4.1-flash",
+  "mimo-v2.5": "deepseek/deepseek-v4.1-flash",
+  xiaomi: "deepseek/deepseek-v4.1-flash",
 
   // Google
   // gemini-3-pro-preview delisted by Google 2026-06-06 — mirror the gateway
@@ -2342,6 +2341,11 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     maxOutput: 131072,
     reasoning: true,
     toolCalling: true,
+    // RETIRED 2026-12-11: no provider serves it. The gateways redirect it to
+    // deepseek-v4.1-flash before pricing. Entry kept so explicit pins stay
+    // priced; off the picker.
+    deprecated: true,
+    fallbackModel: "deepseek/deepseek-v4.1-flash",
   },
 
   // MiniMax
@@ -2886,9 +2890,7 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     // proxy's tool filter in agreement with the ./router export (#688).
   },
   {
-    // NOT a cheaper mimo-v2.5-pro — a different, natively multimodal SKU. The
-    // Pro entry is text-only upstream while this one takes images, at a third
-    // of the price. Keep both.
+    // NOT a cheaper mimo-v2.5-pro — a different, natively multimodal SKU.
     id: "xiaomi/mimo-v2.5",
     name: "Xiaomi MiMo V2.5",
     version: "2.5",
@@ -2899,6 +2901,11 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     reasoning: true,
     vision: true,
     toolCalling: true,
+    // RETIRED 2026-12-11 with the Pro entry above; the gateways redirect it to
+    // deepseek-v4.1-flash. Entry kept so explicit pins stay priced; off the
+    // picker.
+    deprecated: true,
+    fallbackModel: "deepseek/deepseek-v4.1-flash",
   },
 
   // ── 2026-10 paid additions (blockrun live catalog, read 2026-10-20) ─────

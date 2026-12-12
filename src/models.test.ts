@@ -619,6 +619,9 @@ describe("2026-11-24 retirements", () => {
     // the gateways keep serving it from Azure until 2027-02-09; see below.)
     "openai/o3": "openai/gpt-5.4-mini",
     "openai/gpt-5-mini": "openai/gpt-5.6-luna",
+    // 2026-12-11: no provider serves MiMo V2.5 or V2.5 Pro (blockrun CAT-025b).
+    "xiaomi/mimo-v2.5": "deepseek/deepseek-v4.1-flash",
+    "xiaomi/mimo-v2.5-pro": "deepseek/deepseek-v4.1-flash",
   };
 
   it("marks each retired id with the gateway's redirect target and drops it from the picker", () => {
@@ -651,6 +654,11 @@ describe("2026-11-24 retirements", () => {
       gemini: "google/gemini-3.8-flash",
       flash: "google/gemini-3.5-flash-lite",
       o3: "openai/gpt-5.4-mini",
+      mimo: "deepseek/deepseek-v4.1-flash",
+      "mimo-v2.5": "deepseek/deepseek-v4.1-flash",
+      "mimo-v2.5-pro": "deepseek/deepseek-v4.1-flash",
+      "mimo-vision": "deepseek/deepseek-v4.1-flash",
+      xiaomi: "deepseek/deepseek-v4.1-flash",
     };
     for (const [alias, target] of Object.entries(pins)) {
       expect(resolveModelAlias(alias), alias).toBe(target);

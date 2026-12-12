@@ -514,7 +514,6 @@ Live per-model prices: [blockrun.ai/pricing](https://blockrun.ai/pricing) (agent
 | deepseek/deepseek-v4.1-flash                | 1M      | tools (V4.1 Flash, non-thinking)                    |
 | deepseek/deepseek-chat                      | 1M      | tools (V4.1 Flash chat)                             |
 | deepseek/deepseek-reasoner                  | 1M      | reasoning, tools (V4.1 Flash thinking)              |
-| xiaomi/mimo-v2.5-pro                        | 1M      | reasoning (Xiaomi MiMo-V2.5 Pro)                    |
 | zai/glm-5-turbo                             | 200K    | tools                                               |
 | minimax/minimax-m3                          | 1M      | reasoning, agentic, tools                           |
 | minimax/minimax-m2.7                        | 205K    | reasoning, agentic, tools                           |
