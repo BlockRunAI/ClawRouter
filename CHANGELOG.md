@@ -4,6 +4,39 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.351 — December 12, 2026
+
+### Added
+
+- **GPT-6.3 Astra** (`openai/gpt-6.3-astra`): OpenAI's newest Astra, live on
+  Base, Solana, Arc and api.blockrun.ai. Same $8/$40 as GPT-6.2 Astra (cached
+  input $0.40, cache write $10, and the whole request at $16/$60 above 272K
+  input), 1.05M context, 128K output, with reasoning, vision and tools. Pin it
+  with `gpt-6.3-astra` or `gpt-6-3-astra`. It leads the OpenAI block in the
+  model picker; GPT-6.2 Astra stays listed and `gpt-6.2-astra` still pins it.
+  router-core `ccd2d00` puts 6.3 Astra on 6.2 Astra's rung of the tool-call
+  fallbacks. No routing tier changes.
+
+### Fixed
+
+- **Image shorthands resolve everywhere.** The `/cr-imagegen` command OpenClaw
+  registers looked `--model` up in the chat-model aliases, so `banana-3`,
+  `banana-2.1` and `banana-2-lite` went upstream as typed. `/v1/images/generations`
+  and `/v1/images/image2image` forwarded a shorthand unresolved too, and
+  estimated it at the $0.04 unknown-model default. All of them now resolve
+  through the same image maps as the chat-message `/cr-imagegen` and
+  `/img2img`, and price the model you named. The registered command's help
+  lists only names that resolve.
+
+### Changed
+
+- **Model counts** follow blockrun's published numbers: 91 chat models.
+- **Nano Banana 3** is now served on Solana and Arc as well as Base; the docs
+  no longer call it Base only.
+- **Desktop:** the runtime stages `@blockrun/clawrouter` 0.12.350.
+
+---
+
 ## v0.12.350 — December 11, 2026
 
 ### Added
