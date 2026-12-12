@@ -2222,6 +2222,50 @@ export const IMAGE_MODEL_ALIASES: Record<string, string> = Object.freeze({
   cogview: "zai/cogview-4",
 });
 
+/**
+ * Shorthand → full id for an image EDIT (`/img2img`, `/v1/images/image2image`).
+ * Only the models blockrun's image2image route accepts (EDIT_SUPPORTED_MODELS):
+ * Flare is generation-only, so the route 400s it and it has no shorthand here.
+ */
+export const IMAGE_EDIT_MODEL_ALIASES: Record<string, string> = Object.freeze({
+  "gpt-image": "openai/gpt-image-2",
+  "gpt-image-2": "openai/gpt-image-2",
+  sunburst: "openai/gpt-image-2.5-sunburst",
+  "gpt-image-2.5-sunburst": "openai/gpt-image-2.5-sunburst",
+  "gpt-image-2.6-sunburst": "openai/gpt-image-2.6-sunburst",
+  "nano-banana": "google/nano-banana",
+  "banana-2": "google/nano-banana-2",
+  "nano-banana-2": "google/nano-banana-2",
+  "banana-2-lite": "google/nano-banana-2-lite",
+  "nano-banana-2-lite": "google/nano-banana-2-lite",
+  "banana-2.1": "google/nano-banana-2.1",
+  "nano-banana-2.1": "google/nano-banana-2.1",
+  "banana-3": "google/nano-banana-3",
+  "nano-banana-3": "google/nano-banana-3",
+  "banana-pro": "google/nano-banana-pro",
+  "nano-banana-pro": "google/nano-banana-pro",
+});
+
+/**
+ * Resolve an image shorthand to its full id; anything else comes back as given.
+ * hasOwnProperty, not a plain lookup: "constructor" or "toString" would
+ * otherwise resolve to a function, which JSON.stringify drops, sending a
+ * model-less body upstream.
+ */
+function resolveFrom(map: Record<string, string>, model: string): string {
+  return Object.prototype.hasOwnProperty.call(map, model) ? map[model] : model;
+}
+
+/** Image GENERATION shorthand → full id (every surface that generates). */
+export function resolveImageModelAlias(model: string): string {
+  return resolveFrom(IMAGE_MODEL_ALIASES, model);
+}
+
+/** Image EDIT shorthand → full id (every surface that edits). */
+export function resolveImageEditModelAlias(model: string): string {
+  return resolveFrom(IMAGE_EDIT_MODEL_ALIASES, model);
+}
+
 // Video pricing (must match server's VIDEO_MODELS in blockrun/src/lib/models.ts).
 // pricePerSecond is the BASE rate (no margin). estimateVideoCost applies the
 // same MEDIA_MARGIN server-side uses, so values land on blockrun's quote.
@@ -4341,13 +4385,23 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
         for await (const chunk of req) {
           chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
         }
-        const reqBody = Buffer.concat(chunks);
+        let reqBody = Buffer.concat(chunks);
         // Parse request for usage logging
         let imgModel = "unknown";
         let imgCost = 0;
         try {
           const parsed = JSON.parse(reqBody.toString());
           imgModel = parsed.model || "google/nano-banana";
+          // A shorthand (`banana-3`) is sent to the gateway as its full id and
+          // priced as that model, not at the $0.04 unknown-model default.
+          if (typeof parsed.model === "string") {
+            const resolved = resolveImageModelAlias(parsed.model);
+            if (resolved !== parsed.model) {
+              parsed.model = resolved;
+              imgModel = resolved;
+              reqBody = Buffer.from(JSON.stringify(parsed));
+            }
+          }
           const n = parsed.n || 1;
           imgCost = estimateImageCost(imgModel, parsed.size, n);
         } catch {
@@ -4541,6 +4595,8 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           }
           // Default model if not specified
           if (!parsed.model) parsed.model = DEFAULT_IMAGE_EDIT_MODEL;
+          else if (typeof parsed.model === "string")
+            parsed.model = resolveImageEditModelAlias(parsed.model);
           img2imgModel = parsed.model;
           img2imgCost = estimateImageCost(img2imgModel, parsed.size, parsed.n || 1);
           reqBody = JSON.stringify(parsed);
@@ -6154,9 +6210,7 @@ async function proxyRequest(
           // hasOwnProperty guard: a plain-object lookup would resolve prototype
           // keys ("constructor", "toString") to functions, which JSON.stringify
           // then drops — sending a model-less body upstream.
-          imageModel = Object.prototype.hasOwnProperty.call(IMAGE_MODEL_ALIASES, raw)
-            ? IMAGE_MODEL_ALIASES[raw]
-            : raw;
+          imageModel = resolveImageModelAlias(raw);
           imagePrompt = imagePrompt.replace(/--model\s+\S+/, "").trim();
         }
 
@@ -6446,27 +6500,7 @@ async function proxyRequest(
         const img2imgModelMatch = imgArgs.match(/--model\s+(\S+)/);
         if (img2imgModelMatch) {
           const raw = img2imgModelMatch[1];
-          // Shorthands for the models blockrun's image2image route accepts
-          // (EDIT_SUPPORTED_MODELS). Flare is generation-only — the route 400s it.
-          const IMG2IMG_ALIASES: Record<string, string> = {
-            "gpt-image": "openai/gpt-image-2",
-            "gpt-image-2": "openai/gpt-image-2",
-            sunburst: "openai/gpt-image-2.5-sunburst",
-            "gpt-image-2.5-sunburst": "openai/gpt-image-2.5-sunburst",
-            "gpt-image-2.6-sunburst": "openai/gpt-image-2.6-sunburst",
-            "nano-banana": "google/nano-banana",
-            "banana-2": "google/nano-banana-2",
-            "nano-banana-2": "google/nano-banana-2",
-            "banana-2-lite": "google/nano-banana-2-lite",
-            "nano-banana-2-lite": "google/nano-banana-2-lite",
-            "banana-2.1": "google/nano-banana-2.1",
-            "nano-banana-2.1": "google/nano-banana-2.1",
-            "banana-3": "google/nano-banana-3",
-            "nano-banana-3": "google/nano-banana-3",
-            "banana-pro": "google/nano-banana-pro",
-            "nano-banana-pro": "google/nano-banana-pro",
-          };
-          img2imgModel = IMG2IMG_ALIASES[raw] ?? raw;
+          img2imgModel = resolveImageEditModelAlias(raw);
           img2imgPrompt = img2imgPrompt.replace(/--model\s+\S+/, "").trim();
         }
 
