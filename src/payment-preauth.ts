@@ -105,6 +105,8 @@ export class PaymentInDoubtError extends Error {
 export interface SolanaBatchRoute {
   payer: BatchPayerLike;
   begin(): number | undefined;
+  /** A signed batch authorization has left this process; settle() follows. */
+  sent?(): void;
   settle(mark: number | undefined, outcome: BatchOutcome): void;
 }
 
@@ -433,6 +435,7 @@ async function payInBatch(
         const paid = template.clone();
         for (const [key, value] of Object.entries(headers)) paid.headers.set(key, value);
         sent = true;
+        batch.sent?.();
         return fetchPaid(paid);
       },
       async () => {

@@ -49,6 +49,10 @@ const paymentStore = new AsyncLocalStorage<
      * before the model answers (`settlesUnansweredAfterMs`).
      */
     unansweredPayment?: { sentAt: number; settlesAfterMs: number };
+    /** A batch authorization of the current attempt is out, its outcome not yet known. */
+    batchPaymentOut?: boolean;
+    /** The current attempt's paid 200 has arrived and its body is still being read. */
+    paidAnswerArriving?: boolean;
   } & JobPollScope
 >();
 import { finished, Readable, Transform } from "node:stream";
@@ -3809,9 +3813,16 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
         if (store) store.batchMark = mark;
         return mark;
       },
+      sent: () => {
+        const store = paymentStore.getStore();
+        if (store) store.batchPaymentOut = true;
+      },
       settle: (mark, outcome) => {
         const store = paymentStore.getStore();
-        if (store) store.batchMark = undefined;
+        if (store) {
+          store.batchMark = undefined;
+          store.batchPaymentOut = false;
+        }
         const spend = store?.sessionSpend;
         if (outcome.kind === "paid") {
           if (store && outcome.chargedMicros !== undefined) {
@@ -5674,7 +5685,12 @@ async function tryModelRequest(
   catalogReasoning = false,
 ): Promise<ModelRequestResult> {
   const store = paymentStore.getStore();
-  if (store) store.unansweredPayment = undefined; // the previous attempt's
+  if (store) {
+    // The previous attempt's.
+    store.unansweredPayment = undefined;
+    store.batchPaymentOut = false;
+    store.paidAnswerArriving = false;
+  }
 
   // Update model in body and normalize messages
   let requestBody = body;
@@ -5733,6 +5749,9 @@ async function tryModelRequest(
       body: requestBody.length > 0 ? new Uint8Array(requestBody) : undefined,
       signal,
     });
+    // Settled on every gateway: from here the answer is paid for, until the
+    // caller has read it (bufferAnswer clears this).
+    if (paid && response.status === 200 && store) store.paidAnswerArriving = true;
 
     // Check for provider errors
     if (response.status !== 200) {
@@ -5893,6 +5912,14 @@ async function tryModelRequest(
       errorStatus: 500,
       isProviderError: true, // Network errors are retryable
     };
+  } finally {
+    // The attempt is over: a hang-up from here on is not during its payment
+    // (see paidCallOutlivesClient in proxyRequest). A paid 200 stays marked
+    // until its body has been read.
+    if (store) {
+      store.unansweredPayment = undefined;
+      store.batchPaymentOut = false;
+    }
   }
 }
 
@@ -7526,13 +7553,30 @@ async function proxyRequest(
 
   // --- Client disconnect cleanup ---
   let completed = false;
+  /**
+   * Whether the call in flight is charged whether or not the client stays: its
+   * payment went to a gateway that settles a call nobody answers (Solana, every
+   * model; Fable 5.2, every chain: see settlesUnansweredAfterMs), it is a
+   * Solana batch authorization whose outcome is not yet known, or its paid
+   * answer (a 200, settled on every gateway) is already arriving. Hanging up on such a call saves nothing; it
+   * only throws away an answer that is paid for, and the dedup entry with it,
+   * so the client's identical retry would pay again. It is let finish instead,
+   * and its outcome (the answer, or payment_in_doubt) answers that retry. A
+   * call that settles only after the answer is still aborted: the gateway then
+   * charges nothing (CHAT-217).
+   */
+  const paidCallOutlivesClient = () =>
+    requestStore !== undefined &&
+    (requestStore.unansweredPayment !== undefined ||
+      requestStore.batchPaymentOut === true ||
+      requestStore.paidAnswerArriving === true);
   res.on("close", () => {
     if (heartbeatInterval) {
       clearInterval(heartbeatInterval);
       heartbeatInterval = undefined;
     }
     // Remove from in-flight if client disconnected before completion
-    if (!completed) {
+    if (!completed && !paidCallOutlivesClient()) {
       deduplicator.removeInflight(dedupKey);
     }
   });
@@ -7563,11 +7607,20 @@ async function proxyRequest(
     clientDisconnected()
       ? new ClientDisconnectedError()
       : new Error(`Request timed out after ${timeoutMs}ms`);
+  // The client left during a call that is charged anyway: it runs to its end,
+  // and nothing else is paid for after it.
+  let paidCallKept = false;
   const onClientClose = () => {
-    if (!res.writableEnded && !globalController.signal.aborted) {
-      console.log(`[ClawRouter] Client disconnected — aborting upstream request`);
-      globalController.abort();
+    if (res.writableEnded || globalController.signal.aborted || paidCallKept) return;
+    if (paidCallOutlivesClient()) {
+      paidCallKept = true;
+      console.log(
+        `[ClawRouter] Client disconnected during a call already paid for — letting it finish, so an identical retry gets its outcome instead of paying again`,
+      );
+      return;
     }
+    console.log(`[ClawRouter] Client disconnected — aborting upstream request`);
+    globalController.abort();
   };
   // Only `res` "close": a per-request `req.socket` listener would pile up on a
   // keep-alive connection (see proxyPaidApiRequest).
@@ -7890,6 +7943,9 @@ async function proxyRequest(
     // --- Fallback loop: try each model until success ---
     let upstream: Response | undefined;
     let lastError: { body: string; status: number; requestId?: string } | undefined;
+    // The request ended on an attempt that may have been charged: its outcome
+    // is kept for an identical retry, whether or not the client is still here.
+    let endedPaid = false;
     let actualModelUsed = modelId;
     let emptyTurn = false;
     // Router-core names its free rungs by their upstream id (nvidia/...), which
@@ -7939,7 +7995,7 @@ async function proxyRequest(
           response: new Response(new Uint8Array(body), { status, statusText, headers }),
         };
       } catch (err) {
-        if (isFreeAttempt(model) || clientDisconnected()) throw err;
+        if (isFreeAttempt(model) || (clientDisconnected() && !paidCallKept)) throw err;
         const lost = paymentInDoubt(
           `The answer broke off after this call was paid for (${describeFetchError(err)}). ${MAY_BE_CHARGED}`,
           undefined,
@@ -7950,16 +8006,42 @@ async function proxyRequest(
           requestId: blockrunRequestId(response),
         };
         failedAttempts.push({ model, reason: "payment_in_doubt", status: lastError.status });
+        endedPaid = true;
         return undefined;
+      } finally {
+        if (requestStore) requestStore.paidAnswerArriving = false;
       }
+    };
+
+    /**
+     * The request's deadline passed while a paid 200 was arriving. That answer
+     * is settled on every gateway, so the request ends on it as
+     * payment_in_doubt, kept for an identical retry, not as a timeout that
+     * drops the dedup entry.
+     */
+    const paidAnswerCutOff = (model: string, r: ModelRequestResult): boolean => {
+      if (!globalController.signal.aborted || !r.success || isFreeAttempt(model)) return false;
+      const cut = paymentInDoubt(
+        `The request ended while this call's paid answer was arriving. ${MAY_BE_CHARGED}`,
+        undefined,
+      );
+      lastError = {
+        body: cut.errorBody!,
+        status: cut.errorStatus!,
+        requestId: r.response ? blockrunRequestId(r.response) : undefined,
+      };
+      failedAttempts.push({ model, reason: "payment_in_doubt", status: lastError.status });
+      endedPaid = true;
+      return true;
     };
 
     for (let i = 0; i < modelsToTry.length; i++) {
       const tryModel = modelsToTry[i];
       const isLastAttempt = i === modelsToTry.length - 1;
 
-      // Abort immediately if global deadline has already fired (or the client left)
-      if (globalController.signal.aborted) {
+      // Abort immediately if global deadline has already fired (or the client
+      // left; after a paid call it let finish, nothing more is paid for)
+      if (globalController.signal.aborted || paidCallKept) {
         throw abortError();
       }
 
@@ -8005,10 +8087,10 @@ async function proxyRequest(
       // before the timeout branch, which would otherwise move to the next model
       // and sign a new payment for the same request, and before the global
       // deadline, which would report a generic timeout and drop the dedup
-      // entry so an identical retry could pay again. A client that left still
-      // gets the disconnect cleanup below.
+      // entry so an identical retry could pay again. Also when the client has
+      // left: the outcome stays in the dedup cache for its retry.
       const paidReason = endsPaidRequest(result);
-      if (paidReason && !clientDisconnected()) {
+      if (paidReason) {
         lastError = {
           body: result.errorBody || "payment outcome unknown",
           status: result.errorStatus || 502,
@@ -8019,6 +8101,7 @@ async function proxyRequest(
           reason: paidReason,
           status: lastError.status,
         });
+        endedPaid = true;
         // Still a failure of the model when it said so, or took longer than a
         // model is given: routing should learn from it.
         if (
@@ -8030,8 +8113,12 @@ async function proxyRequest(
         break;
       }
 
-      // If the global deadline fired during this attempt (or the client left), bail out entirely
-      if (globalController.signal.aborted) {
+      if (paidAnswerCutOff(tryModel, result)) break;
+
+      // If the global deadline fired during this attempt (or the client left), bail out entirely.
+      // A paid call let finish for a client that left ends here unless it
+      // answered: what it failed with was not charged, and nobody is waiting.
+      if (globalController.signal.aborted || (paidCallKept && !result.success)) {
         throw abortError();
       }
 
@@ -8197,8 +8284,10 @@ async function proxyRequest(
               reason: `${retryPaidReason} (retry)`,
               status: lastError.status,
             });
+            endedPaid = true;
             break;
           }
+          if (paidAnswerCutOff(tryModel, retryResult)) break;
           if (retryResult.success && retryResult.response) {
             upstream = (await bufferAnswer(tryModel, retryResult.response))?.response;
             if (!upstream) break;
@@ -8211,6 +8300,9 @@ async function proxyRequest(
             }
             break;
           }
+          // The client left during the retry: what it failed with was not
+          // charged, and nobody is waiting.
+          if (paidCallKept) throw abortError();
           // Retry also failed — update lastError with the latest failure and
           // fall through to the standard break path.
           lastError = {
@@ -8297,8 +8389,10 @@ async function proxyRequest(
                   reason: `${retryPaidReason} (retry)`,
                   status: lastError.status,
                 });
+                endedPaid = true;
                 break;
               }
+              if (paidAnswerCutOff(tryModel, retryResult)) break;
               if (retryResult.success && retryResult.response) {
                 upstream = (await bufferAnswer(tryModel, retryResult.response))?.response;
                 if (!upstream) break;
@@ -8311,6 +8405,8 @@ async function proxyRequest(
                 }
                 break;
               }
+              // As after the explicit-pin retry above.
+              if (paidCallKept) throw abortError();
               // Refused locally on the retry: stop the chain, as a first-attempt
               // refusal does, instead of moving on and possibly paying again.
               if (retryResult.refusedLocally) {
@@ -8430,6 +8526,11 @@ async function proxyRequest(
     // scope — this is the join key the usage journal needs.
     upstreamRequestId = blockrunRequestId(upstream);
     noteRemainingCredit(upstream);
+
+    // The client left and nothing this request did was charged: nobody is
+    // waiting, and an error stored now would answer its retry in place of a
+    // call (e.g. an explicit pin's retry skipped because the client left).
+    if (!upstream && !endedPaid && clientDisconnected()) throw abortError();
 
     // --- Handle case where all models failed ---
     if (!upstream) {
