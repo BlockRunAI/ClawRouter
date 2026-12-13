@@ -1,4 +1,10 @@
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import {
+  createServer,
+  request,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
@@ -75,6 +81,8 @@ let rpc: Server;
 let gateway: Server;
 let proxy: ProxyHandle;
 const paidCalls: string[] = [];
+/** What the gateway does with a paid call. Default: the reply never comes. */
+let replyPaid: (res: ServerResponse) => void = (res) => void res.destroy();
 const savedRpcEnv = process.env.CLAWROUTER_SOLANA_RPC_URL;
 
 beforeAll(async () => {
@@ -98,7 +106,7 @@ beforeAll(async () => {
       return;
     }
     paidCalls.push((JSON.parse(body) as { model: string }).model);
-    res.destroy(); // the payment arrived; the reply never does
+    replyPaid(res);
   });
   await new Promise<void>((r) => gateway.listen(0, "127.0.0.1", r));
 
@@ -138,4 +146,61 @@ it("a routed Solana request whose reply is lost is paid for once", async () => {
   expect(paidCalls).toHaveLength(1);
   expect(res.status).toBe(502);
   expect(await res.text()).toContain("payment_in_doubt");
+}, 30_000);
+
+it("a client that hangs up after paying and sends the same request again pays once", async () => {
+  paidCalls.length = 0;
+  replyPaid = (res) =>
+    void setTimeout(() => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: "c1",
+          object: "chat.completion",
+          choices: [
+            { index: 0, message: { role: "assistant", content: "served" }, finish_reason: "stop" },
+          ],
+          usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 },
+        }),
+      );
+    }, 600);
+  const body = JSON.stringify({
+    model: "anthropic/claude-sonnet-4.6",
+    max_tokens: 10,
+    messages: [{ role: "user", content: "the same question" }],
+  });
+  const url = new URL(`${proxy.baseUrl}/v1/chat/completions`);
+
+  // Hang up once the gateway has the payment: sol.blockrun.ai settles it anyway.
+  await new Promise<void>((resolve) => {
+    const r = request({
+      host: url.hostname,
+      port: url.port,
+      path: url.pathname,
+      method: "POST",
+      headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) },
+    });
+    r.on("response", (res) => res.resume());
+    r.on("error", () => resolve());
+    r.on("close", () => resolve());
+    r.end(body);
+    const tick = setInterval(() => {
+      if (paidCalls.length > 0) {
+        clearInterval(tick);
+        r.destroy();
+      }
+    }, 5);
+  });
+  await new Promise((r) => setTimeout(r, 50));
+
+  const retry = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+    signal: AbortSignal.timeout(20_000),
+  });
+
+  expect(paidCalls).toHaveLength(1);
+  expect(retry.status).toBe(200);
+  expect(await retry.text()).toContain("served");
 }, 30_000);
