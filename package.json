@@ -117,7 +117,7 @@
   },
   "devDependencies": {
     "@blockrun/model-catalog": "https://codeload.github.com/BlockRunAI/model-catalog/tar.gz/e33b15ad4c97ce94ee05dd96016a0c8c5f0a5860",
-    "@blockrun/router-core": "https://codeload.github.com/BlockRunAI/router-core/tar.gz/ccd2d00181895dc634cb8fcf0a53c9c692b473df",
+    "@blockrun/router-core": "https://codeload.github.com/BlockRunAI/router-core/tar.gz/75b5563ca8f156a87a95d51140797506e13e1fd6",
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.2.0",
     "eslint": "^10.2.0",
