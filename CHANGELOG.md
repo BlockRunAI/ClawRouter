@@ -4,6 +4,36 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.353 — December 13, 2026
+
+### Fixed
+
+- **A client that hangs up after paying and sends the same request again pays
+  once.** Some gateways keep a payment whether or not anyone waits for the
+  answer: Solana for every model, Fable 5.2 on every chain, and any call whose
+  paid answer has started to arrive. ClawRouter used to cut such a call off
+  when the client hung up. The charge stood, the answer was thrown away, and
+  the client's identical retry paid a second time. The call now runs to its
+  end, and the retry gets its answer, or `payment_in_doubt` if it failed after
+  it may have been charged. Solana batch payments are kept the same way. On
+  Base and Arc, for every model but Fable 5.2, a hang-up still stops the call
+  before the gateway charges for it.
+- **A request deadline that cuts into a paid answer** now ends as
+  `payment_in_doubt`, kept for an identical retry, instead of a timeout that
+  let the retry pay again.
+- **No stale error for a client that left.** When the client hung up with
+  nothing charged, the error could be saved and served to its next identical
+  request (for example a pinned model whose quick retry was skipped). It no
+  longer is.
+
+### Changed
+
+- router-core `75b5563` (was `ccd2d00`): GPT-6.3 Astra's tool support now
+  comes from a measured gateway probe, and it has its first latency and
+  reliability profile. No routing changes.
+
+---
+
 ## v0.12.352 — December 12, 2026
 
 ### Changed
