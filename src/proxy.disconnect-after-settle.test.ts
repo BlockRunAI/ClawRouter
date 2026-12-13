@@ -17,7 +17,7 @@ vi.mock("./payment-chain.js", async (importOriginal) => ({
   settlesUnansweredAfterMs: () => gateway.settlesAfterMs,
 }));
 
-import { startProxy, type ProxyHandle } from "./proxy.js";
+import { startProxy, type ProxyHandle, type ProxyOptions } from "./proxy.js";
 import { CAIP2_BASE, InMemorySpendControlStorage, SpendControl } from "./spend-control.js";
 
 /**
@@ -61,6 +61,27 @@ const answer = (delayMs = ANSWER_AFTER_MS): Reply =>
     },
     delayMs,
   );
+/** A paid 200 whose body arrives in two parts, the second `restAfterMs` later (never if undefined). */
+const trickle =
+  (restAfterMs: number | undefined): Reply =>
+  (res) => {
+    const full = JSON.stringify({
+      id: "c1",
+      object: "chat.completion",
+      model: PAID_MODEL,
+      choices: [
+        { index: 0, message: { role: "assistant", content: "served" }, finish_reason: "stop" },
+      ],
+      usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 },
+    });
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.write(full.slice(0, 20));
+    if (restAfterMs !== undefined) {
+      setTimeout(() => {
+        if (!res.destroyed) res.end(full.slice(20));
+      }, restAfterMs);
+    }
+  };
 const DOWN = { error: "Model unavailable", message: "try later", code: "MODEL_UNAVAILABLE" };
 
 let upstream: Server;
@@ -128,7 +149,7 @@ beforeEach(() => {
   gateway.settlesAfterMs = 150;
 });
 
-async function proxy(): Promise<ProxyHandle> {
+async function proxy(options: Partial<ProxyOptions> = {}): Promise<ProxyHandle> {
   const handle = await startProxy({
     apiBase: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
     port: 0,
@@ -136,6 +157,7 @@ async function proxy(): Promise<ProxyHandle> {
     spendControl: new SpendControl({ storage: new InMemorySpendControlStorage() }),
     wallet: generatePrivateKey(),
     paymentChain: "base",
+    ...options,
   });
   proxies.push(handle);
   return handle;
@@ -275,7 +297,69 @@ describe("a hang-up after a payment the gateway settles anyway", () => {
   }, 30_000);
 });
 
+describe("a paid 200 still arriving", () => {
+  it("is not given up when the client hangs up, on any chain: the retry gets it", async () => {
+    gateway.settlesAfterMs = undefined; // Base or Arc: the 200 itself is the settlement
+    reply = trickle(600);
+    const p = await proxy();
+    const body = payload(PAID_MODEL);
+    await hangUpOncePaid(p, body);
+    const retry = await send(p, body);
+
+    expect(paidCalls).toHaveLength(1);
+    expect(abortedCalls).toBe(0);
+    expect(retry.status).toBe(200);
+    expect(retry.text).toContain("served");
+  }, 30_000);
+
+  it("cut off by the request deadline ends as payment_in_doubt and is not paid for again", async () => {
+    gateway.settlesAfterMs = undefined;
+    reply = trickle(undefined);
+    const p = await proxy({ requestTimeoutMs: 1_000 });
+    const body = payload(PAID_MODEL);
+    const first = await send(p, body);
+    const second = await send(p, body);
+
+    expect(first.status).toBe(502);
+    expect(first.text).toContain("payment_in_doubt");
+    expect(second.text).toContain("payment_in_doubt");
+    expect(paidCalls).toHaveLength(1);
+  }, 30_000);
+});
+
 describe("a hang-up where the gateway settles only after the answer (CHAT-217)", () => {
+  it("between a pinned model's failure and its retry leaves no error for the retry", async () => {
+    gateway.settlesAfterMs = undefined;
+    reply = (res) => (paidCalls.length === 1 ? json(503, DOWN)(res) : answer(0)(res));
+    const p = await proxy();
+    const body = payload(PAID_MODEL);
+    const url = new URL(`${p.baseUrl}/v1/chat/completions`);
+    // Hang up once the 503 is in: inside the 500ms backoff before the retry.
+    await new Promise<void>((resolve) => {
+      const r = request({
+        host: url.hostname,
+        port: url.port,
+        path: url.pathname,
+        method: "POST",
+        headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) },
+      });
+      r.on("response", (res) => res.resume());
+      r.on("error", () => resolve());
+      r.on("close", () => resolve());
+      r.end(body);
+      void until(() => answeredCalls === 1).then(
+        () => r.destroy(),
+        () => r.destroy(),
+      );
+    });
+    await new Promise((r) => setTimeout(r, 700));
+    const retry = await send(p, body);
+
+    expect(paidCalls).toHaveLength(2);
+    expect(retry.status).toBe(200);
+    expect(retry.text).toContain("served");
+  }, 30_000);
+
   it("still aborts the call, so nothing is charged and the retry pays once", async () => {
     gateway.settlesAfterMs = undefined;
     const p = await proxy();

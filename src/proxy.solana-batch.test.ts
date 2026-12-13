@@ -15,7 +15,13 @@
  *  - a batch payment whose outcome is unknown is never paid again: no exact
  *    fallback, no retry.
  */
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import {
+  createServer,
+  request,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { generateKeyPairSigner, type KeyPairSigner } from "@solana/kit";
@@ -126,6 +132,8 @@ let gateway: Server;
 let proxy: ProxyHandle;
 /** What the gateway does with a paid batch call. */
 let batchMode: "serve" | "lose" | "no-receipt" | "hang" = "serve";
+/** How long the gateway takes to answer a paid batch call it serves. */
+let batchServeDelayMs = 0;
 const payments: Array<{ model: string; amount: string; network: string }> = [];
 let schemesPaid: string[] = [];
 /** Cumulative charged per channel, as the gateway tracks it. */
@@ -186,6 +194,7 @@ beforeAll(async () => {
       res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "batch" } }] }));
       return;
     }
+    if (batchServeDelayMs > 0) await new Promise((r) => setTimeout(r, batchServeDelayMs));
     const channelId = payment.payload.authorization!.channelId;
     const total = (cumulative.get(channelId) ?? 0n) + CHARGED;
     cumulative.set(channelId, total);
@@ -251,6 +260,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   batchMode = "serve";
+  batchServeDelayMs = 0;
   schemesPaid = [];
   payments.length = 0;
 });
@@ -389,6 +399,66 @@ describe("Solana batch-settlement through the proxy", () => {
       await lowBalanceProxy.close();
     }
   }, 30_000);
+  it("a client that hangs up after a batch payment and resends gets the answer, not a second payment", async () => {
+    batchServeDelayMs = 600;
+    // Its own wallet: the shared proxy's channel is left mid-resync by the tests above.
+    const keys = deriveAllKeys(
+      "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    );
+    const own = await startProxy({
+      wallet: { key: keys.evmPrivateKey, solanaPrivateKeyBytes: keys.solanaPrivateKeyBytes },
+      paymentChain: "solana",
+      apiBase: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`,
+      port: 0,
+      skipBalanceCheck: true,
+      spendControl: new SpendControl({ storage: new InMemorySpendControlStorage() }),
+      solanaBatch: { operators: [operator.address], channelStore: false },
+    });
+    const body = JSON.stringify({
+      model: MODEL,
+      max_tokens: 64,
+      stream: false,
+      messages: [{ role: "user", content: `hang-up probe ${seq++}` }],
+    });
+    const url = new URL(`${own.baseUrl}/v1/chat/completions`);
+    try {
+      await new Promise<void>((resolve) => {
+        const r = request({
+          host: url.hostname,
+          port: url.port,
+          path: url.pathname,
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "content-length": Buffer.byteLength(body),
+          },
+        });
+        r.on("response", (res) => res.resume());
+        r.on("error", () => resolve());
+        r.on("close", () => resolve());
+        r.end(body);
+        const tick = setInterval(() => {
+          if (schemesPaid.includes("batch-settlement")) {
+            clearInterval(tick);
+            r.destroy();
+          }
+        }, 5);
+      });
+      await new Promise((r) => setTimeout(r, 50));
+
+      const retry = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+      expect(retry.status).toBe(200);
+      expect(await retry.text()).toContain("batch");
+      expect(schemesPaid).toEqual(["batch-settlement"]);
+    } finally {
+      await own.close();
+    }
+  }, 30_000);
+
   it("reports a batch payment still in flight at the global deadline as in doubt, and never pays it again", async () => {
     batchMode = "hang";
     const keys = deriveAllKeys(
