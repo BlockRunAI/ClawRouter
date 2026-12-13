@@ -217,7 +217,7 @@ export const MODEL_ALIASES: Record<string, string> = {
   "deepseek-chat": "deepseek/deepseek-chat",
   reasoner: "deepseek/deepseek-reasoner",
   // DeepSeek V4.1 Flash (blockrun 2026-10-20) — its own id now, PAID at the
-  // same $0.14/$0.28 as deepseek-chat (which the gateway serves from the same
+  // same $0.093/$0.186 as deepseek-chat (which the gateway serves from the same
   // upstream). Bare `deepseek` names it now that Base and Solana both list it;
   // the free-tier `deepseek-v4-flash`/`v4-flash` shorthands below are NOT moved
   // onto it — a caller who typed a free name must never start paying.
@@ -1058,8 +1058,8 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     id: "openai/gpt-5.6-sol",
     name: "GPT-5.6 Sol",
     version: "5.6",
-    inputPrice: 4.0,
-    outputPrice: 20.0,
+    inputPrice: 5.0,
+    outputPrice: 30.0, // back at OpenAI's $5/$30 list 2026-12-08 (gateway CAT-059); $4/$20 from 2026-08-21
     contextWindow: 1050000,
     maxOutput: 128000,
     reasoning: true,
@@ -1100,8 +1100,8 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     id: "openai/gpt-5.6-sol-pro",
     name: "GPT-5.6 Sol Pro",
     version: "5.6",
-    inputPrice: 4.0,
-    outputPrice: 20.0,
+    inputPrice: 5.0,
+    outputPrice: 30.0, // back at $5/$30 2026-12-08 (gateway CAT-059)
     contextWindow: 1050000,
     maxOutput: 128000,
     reasoning: true,
@@ -1895,8 +1895,8 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     id: "deepseek/deepseek-chat",
     name: "DeepSeek Chat (V4.1 Flash)",
     version: "4.1-flash",
-    inputPrice: 0.14,
-    outputPrice: 0.28,
+    inputPrice: 0.093,
+    outputPrice: 0.186, // V4.1 Flash promotional price 2026-12-07 (gateway CAT-116); was $0.14/$0.28
     contextWindow: 1048576,
     maxOutput: 65536,
     toolCalling: true,
@@ -1905,8 +1905,8 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     id: "deepseek/deepseek-reasoner",
     name: "DeepSeek Reasoner (V4.1 Flash)",
     version: "4.1-flash",
-    inputPrice: 0.14,
-    outputPrice: 0.28,
+    inputPrice: 0.093,
+    outputPrice: 0.186, // V4.1 Flash promotional price 2026-12-07 (gateway CAT-116); was $0.14/$0.28
     contextWindow: 1048576,
     maxOutput: 65536,
     reasoning: true,
@@ -1922,8 +1922,8 @@ export const BLOCKRUN_MODELS: BlockRunModel[] = [
     id: "deepseek/deepseek-v4.1-flash",
     name: "DeepSeek V4.1 Flash",
     version: "4.1-flash",
-    inputPrice: 0.14,
-    outputPrice: 0.28,
+    inputPrice: 0.093,
+    outputPrice: 0.186, // V4.1 Flash promotional price 2026-12-07 (gateway CAT-116); was $0.14/$0.28
     contextWindow: 1048576,
     maxOutput: 65536,
     toolCalling: true,

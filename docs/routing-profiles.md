@@ -19,12 +19,12 @@ The tables show each tier's **curated primary** and its fallback chain as config
 
 Use `blockrun/auto` (or `/model auto`) for the best quality/price balance.
 
-| Tier      | Primary Model                | Input | Output | Fallback chain (in order)                                                                                                                                                                              |
-| --------- | ---------------------------- | ----- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| SIMPLE    | google/gemini-3.5-flash-lite | $0.30 | $2.50  | gemini-3-flash-preview → deepseek-chat → gemini-3.1-flash-lite → gpt-5.6-luna → gpt-6-luna → gemini-2.5-flash-lite → nemotron-3.5-lightning (free)                                                     |
-| MEDIUM    | google/gemini-3.6-flash      | $0.75 | $3.75  | glm-5.3-flash → gpt-5.6-terra → gemini-3-flash-preview → deepseek-chat → gemini-3.5-flash-lite → minimax-m3 → gemini-3.1-flash-lite → gpt-5.6-luna → gemini-2.5-flash-lite                             |
-| COMPLEX   | google/gemini-3.1-pro        | $2.00 | $12.00 | gemini-3.6-flash → claude-sonnet-5 → grok-4.7 → gemini-3.8-flash → claude-sonnet-5.5 → gpt-5.6-terra → gpt-6.2-sol → glm-5.3 → kimi-k3.1-pro → deepseek-v4-pro → deepseek-chat → gemini-3.5-flash-lite |
-| REASONING | deepseek/deepseek-reasoner   | $0.14 | $0.28  | deepseek-v4-pro → grok-4.3 → qwen3.7-plus → gemini-3.6-flash → gpt-5.4-mini                                                                                                                            |
+| Tier      | Primary Model                | Input  | Output | Fallback chain (in order)                                                                                                                                                                              |
+| --------- | ---------------------------- | ------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| SIMPLE    | google/gemini-3.5-flash-lite | $0.30  | $2.50  | gemini-3-flash-preview → deepseek-chat → gemini-3.1-flash-lite → gpt-5.6-luna → gpt-6-luna → gemini-2.5-flash-lite → nemotron-3.5-lightning (free)                                                     |
+| MEDIUM    | google/gemini-3.6-flash      | $0.75  | $3.75  | glm-5.3-flash → gpt-5.6-terra → gemini-3-flash-preview → deepseek-chat → gemini-3.5-flash-lite → minimax-m3 → gemini-3.1-flash-lite → gpt-5.6-luna → gemini-2.5-flash-lite                             |
+| COMPLEX   | google/gemini-3.1-pro        | $2.00  | $12.00 | gemini-3.6-flash → claude-sonnet-5 → grok-4.7 → gemini-3.8-flash → claude-sonnet-5.5 → gpt-5.6-terra → gpt-6.2-sol → glm-5.3 → kimi-k3.1-pro → deepseek-v4-pro → deepseek-chat → gemini-3.5-flash-lite |
+| REASONING | deepseek/deepseek-reasoner   | $0.093 | $0.186 | deepseek-v4-pro → grok-4.3 → qwen3.7-plus → gemini-3.6-flash → gpt-5.4-mini                                                                                                                            |
 
 ---
 
@@ -32,12 +32,12 @@ Use `blockrun/auto` (or `/model auto`) for the best quality/price balance.
 
 Use `blockrun/eco` for maximum cost savings. The first stop is the free tier, so simple requests can cost $0.00.
 
-| Tier      | Primary Model               | Input | Output | Fallback chain (in order)                                                                                               |
-| --------- | --------------------------- | ----- | ------ | ----------------------------------------------------------------------------------------------------------------------- |
-| SIMPLE    | free/nemotron-3.5-lightning | $0.00 | $0.00  | nemotron-3-nano-omni (free) → gemini-2.5-flash-lite → glm-5.3-flash → gpt-5.6-luna → gpt-6-luna → gemini-3.1-flash-lite |
-| MEDIUM    | zai/glm-5.3-flash           | $0.15 | $0.50  | deepseek-chat → gemini-3.1-flash-lite → gpt-5.6-luna → gpt-6-luna → gemini-2.5-flash-lite → gemini-3.5-flash-lite       |
-| COMPLEX   | zai/glm-5.3-flash           | $0.15 | $0.50  | deepseek-chat → minimax-m3 → deepseek-v4-pro → gemini-3.1-flash-lite → gemini-3.5-flash-lite                            |
-| REASONING | deepseek/deepseek-reasoner  | $0.14 | $0.28  | deepseek-v4-pro → qwen3.7-plus → minimax-m3 → glm-5.3-flash                                                             |
+| Tier      | Primary Model               | Input  | Output | Fallback chain (in order)                                                                                               |
+| --------- | --------------------------- | ------ | ------ | ----------------------------------------------------------------------------------------------------------------------- |
+| SIMPLE    | free/nemotron-3.5-lightning | $0.00  | $0.00  | nemotron-3-nano-omni (free) → gemini-2.5-flash-lite → glm-5.3-flash → gpt-5.6-luna → gpt-6-luna → gemini-3.1-flash-lite |
+| MEDIUM    | zai/glm-5.3-flash           | $0.15  | $0.50  | deepseek-chat → gemini-3.1-flash-lite → gpt-5.6-luna → gpt-6-luna → gemini-2.5-flash-lite → gemini-3.5-flash-lite       |
+| COMPLEX   | zai/glm-5.3-flash           | $0.15  | $0.50  | deepseek-chat → minimax-m3 → deepseek-v4-pro → gemini-3.1-flash-lite → gemini-3.5-flash-lite                            |
+| REASONING | deepseek/deepseek-reasoner  | $0.093 | $0.186 | deepseek-v4-pro → qwen3.7-plus → minimax-m3 → glm-5.3-flash                                                             |
 
 The two free rungs at the head of ECO SIMPLE follow NVIDIA's free hosting, which retires models without notice (deepseek-v4-flash 410'd 2026-08-12, seed-oss-36b 2026-08-03, gpt-oss-120b hung 2026-08-16, and on 2026-08-30 NVIDIA retired FOUR of the five visible free models at once). Each retirement retargets the free rungs to the current free tier; the paid rungs never move. `src/router/free-model-liveness.test.ts` fails the build if a chain names a free model the picker no longer lists.
 
@@ -111,7 +111,7 @@ Combined input + output rate per 1M tokens, primaries only:
 | SIMPLE    | FREE  | $2.80  | **100%** |
 | MEDIUM    | $0.65 | $4.50  | **86%**  |
 | COMPLEX   | $0.65 | $14.00 | **95%**  |
-| REASONING | $0.42 | $0.42  | 0%       |
+| REASONING | $0.28 | $0.28  | 0%       |
 
 The published savings claim (**84%** on `auto`, **98%** on `eco`, against pinning Claude Opus 5) is blended across a stated workload mix and priced on the live catalog — see [`savings-mix.json`](https://github.com/BlockRunAI/blockrun/blob/main/src/brand/savings-mix.json). Per-tier numbers above are illustrative; the blended figure is the one to quote.
 
