@@ -579,9 +579,10 @@ describe("2026-10-20 live catalog sync", () => {
 
 describe("DeepSeek V4.1 Flash (2026-10-20)", () => {
   it("carries the paid id at the gateway's rate and pins it explicitly", () => {
+    // $0.14/$0.28 at launch; the gateway's promotional $0.093/$0.186 since 2026-12-07 (CAT-116).
     expect(BLOCKRUN_MODELS.find((m) => m.id === "deepseek/deepseek-v4.1-flash")).toMatchObject({
-      inputPrice: 0.14,
-      outputPrice: 0.28,
+      inputPrice: 0.093,
+      outputPrice: 0.186,
       contextWindow: 1_048_576,
       maxOutput: 65_536,
       toolCalling: true,

@@ -4,6 +4,24 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.352 — December 12, 2026
+
+### Changed
+
+- **Model catalog `2026.12.12.1`** (`@blockrun/model-catalog` `e33b15a`, was
+  `8405f82`). The bundled snapshot now carries GPT-6.3 Astra and Claude Haiku
+  5.5 in the recommended group, the new Kimi K3.1 Pro Fast, Step 5 Preview and
+  Inkling 2 Small rows, and the 12-11 retirements: MiMo V2.5 and V2.5 Pro now
+  redirect to DeepSeek V4.1 Flash, Muse Glimmer 30B to Nemotron 3 Super 120B.
+- **Prices that moved on the gateways.** DeepSeek V4.1 Flash, `deepseek-chat`
+  and `deepseek-reasoner` are at the promotional $0.093/$0.186 (was
+  $0.14/$0.28) since 2026-12-07, so the REASONING primary on `auto` and `eco`
+  costs a third less. GPT-5.6 Sol and Sol Pro are back at OpenAI's $5/$30
+  list (was $4/$20) since 2026-12-08. The built-in model table and
+  `docs/routing-profiles.md` match both gateways again. No routing changes.
+
+---
+
 ## v0.12.351 — December 12, 2026
 
 ### Added
