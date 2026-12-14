@@ -5995,6 +5995,8 @@ async function proxyRequest(
       }
     | undefined;
   let balanceFallbackNotice: string | undefined;
+  /** Sent to a free model because the balance check failed; its answer is not the paid one. */
+  let balanceDowngraded = false;
   let budgetDowngradeNotice: string | undefined;
   let budgetDowngradeHeaderMode: "downgraded" | undefined;
   let accumulatedContent = ""; // For session journal event extraction
@@ -7335,6 +7337,7 @@ async function proxyRequest(
         modelId = freeFallback;
         isFreeModel = true; // keep in sync — budget logic gates on !isFreeModel
         estimatedCostMicros = undefined;
+        balanceDowngraded = true;
         // Update the body with new model (map free/ → nvidia/ for upstream)
         const parsed = JSON.parse(body.toString()) as Record<string, unknown>;
         parsed.model = toUpstreamModelId(freeFallback);
@@ -9173,8 +9176,15 @@ async function proxyRequest(
       // Pass the request headers, as the lookup does: a request that bypassed the
       // cache with `Cache-Control: no-cache` must not have its response stored and
       // served to the next caller.
-      // Nor an empty turn: asking again may get an answer.
-      if (upstream.status === 200 && !emptyTurn && responseCache.shouldCache(body, reqHeaders)) {
+      // Nor an empty turn: asking again may get an answer. Nor a free answer
+      // given in place of the paid model for want of balance: the key is the
+      // paid request's, and the balance may cover it next time.
+      if (
+        upstream.status === 200 &&
+        !emptyTurn &&
+        !balanceDowngraded &&
+        responseCache.shouldCache(body, reqHeaders)
+      ) {
         responseCache.set(cacheKey, {
           body: responseBody,
           status: upstream.status,

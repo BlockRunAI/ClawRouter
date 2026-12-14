@@ -148,4 +148,19 @@ describe("concurrent requests against one wallet balance", () => {
     monitor.invalidate();
     expect((await monitor.checkSufficient(balanceMicros)).sufficient).toBe(true);
   });
+
+  it("does not serve the free answer to the same paid request once the balance covers it", async () => {
+    // Same request as the downgraded one. The differing `user` field keeps it
+    // out of the 30s retry cache but not out of the response cache.
+    monitor.invalidate();
+    const again = await fetch(`${proxy.baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...JSON.parse(body("secon")), user: "again" }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    expect(again.status).toBe(200);
+    expect(await again.text()).not.toMatch(/Insufficient balance/);
+    expect(answeredBy.at(-1)).toBe(PAID_MODEL);
+  });
 });
