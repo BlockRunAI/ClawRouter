@@ -1481,10 +1481,12 @@ describe("hourly/daily windows across processes sharing spending.json", () => {
       const lockFile = path.join(dir!, "spending.json.lock");
       const exited = spawnSync(process.execPath, ["-e", ""]).pid;
       const staleToken = randomUUID();
+      const deadGuardToken = randomUUID();
       const stale = `${exited}:0:${staleToken}`;
-      const deadGuard = `${lockFile}.reclaim-${staleToken}`;
       fs.writeFileSync(lockFile, stale);
-      fs.writeFileSync(deadGuard, `${exited}:0:${randomUUID()}`);
+      fs.writeFileSync(`${lockFile}.reclaim-${staleToken}`, `${exited}:0:${deadGuardToken}`);
+      // A takes its turn through the guard named after the dead reclaimer.
+      const turnGuard = `${lockFile}.reclaim-${deadGuardToken}`;
       const newWriter = `${process.ppid}:0:${randomUUID()}`;
       const a = proc();
       const b = proc();
@@ -1493,25 +1495,30 @@ describe("hourly/daily windows across processes sharing spending.json", () => {
       let lockUnlinks = 0;
       let lockDuringOverlap: string | undefined;
       unlinkFault.before = (file) => {
-        if (file !== lockFile) return;
-        lockUnlinks += 1;
-        if (lockUnlinks !== 1) return;
-        // A holds the turn and is about to remove the stale lock. B reclaims
-        // the same lock meanwhile and must not touch it.
-        b.record(0.5);
+        if (file === lockFile) {
+          lockUnlinks += 1;
+          // A's removal of the stale lock fails.
+          if (lockUnlinks === 1) {
+            throw Object.assign(new Error("EPERM: injected"), { code: "EPERM" });
+          }
+          return;
+        }
+        if (file !== turnGuard || lockDuringOverlap !== undefined) return;
+        // A has failed and is about to clean up its guard. B reclaims the same
+        // stale lock meanwhile, then a new writer owns the path before A goes on.
         lockDuringOverlap = fs.readFileSync(lockFile, "utf8");
-        // A's removal then fails, and a new writer owns the path before A retries.
+        b.record(0.5);
         fs.writeFileSync(lockFile, newWriter);
-        throw Object.assign(new Error("EPERM: injected"), { code: "EPERM" });
       };
 
       a.record(0.25);
       b.record(0.125);
 
       expect(lockDuringOverlap).toBe(stale);
-      expect(lockUnlinks).toBe(1);
       expect(fs.readFileSync(lockFile, "utf8")).toBe(newWriter);
-      expect(stored()).toEqual([]);
+      const amounts = stored().map((r) => r.amount);
+      expect(amounts).not.toContain(0.25);
+      expect(amounts).not.toContain(0.125);
     },
   );
 
