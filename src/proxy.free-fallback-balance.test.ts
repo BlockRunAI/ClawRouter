@@ -30,6 +30,7 @@ describe("cached balance after a free fallback", () => {
   let proxy: ProxyHandle;
   let declined = 0;
   let balanceChecks = 0;
+  let invalidations = 0;
   const deductions: bigint[] = [];
 
   const info = {
@@ -48,7 +49,9 @@ describe("cached balance after a free fallback", () => {
     deductEstimated: (amountMicros: bigint) => {
       deductions.push(amountMicros);
     },
-    invalidate: () => {},
+    invalidate: () => {
+      invalidations++;
+    },
   } as unknown as BalanceMonitor;
 
   beforeAll(async () => {
@@ -104,7 +107,7 @@ describe("cached balance after a free fallback", () => {
     await new Promise<void>((resolve) => upstream?.close(() => resolve()));
   });
 
-  it("does not deduct the paid model's estimate when a free model answers", async () => {
+  it("re-reads the balance instead of deducting when a free model answers", async () => {
     const res = await fetch(`${proxy.baseUrl}/v1/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -120,5 +123,6 @@ describe("cached balance after a free fallback", () => {
     expect(balanceChecks).toBe(1);
     expect(declined).toBeGreaterThan(0);
     expect(deductions).toEqual([]);
+    expect(invalidations).toBe(1);
   });
 });
