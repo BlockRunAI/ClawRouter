@@ -506,27 +506,30 @@ export class FileSpendControlStorage implements SpendControlStorage {
 
   /**
    * Remove the lock whose contents were `stale`, and nothing else. Reclaimers
-   * take turns through a second lock file, and each re-reads the lock inside
-   * it, so one waiter can never delete the lock another waiter just took over.
-   * Returns false when another reclaimer has the turn.
+   * of one stale lock take turns through a guard file named after it, and the
+   * winner re-reads the lock inside it, so one waiter can never delete the
+   * lock another waiter just took over. A guard is never removed while the
+   * lock it guards may still be there: if its owner died inside it, the next
+   * turn goes through a guard named after that owner instead. Returns false
+   * when another reclaimer has the turn.
    */
-  private static reclaimLock(lockFile: string, stale: string): boolean {
-    const guard = `${lockFile}.reclaim`;
+  private static reclaimLock(lockFile: string, stale: string, key: string): boolean {
+    const guard = `${lockFile}.reclaim-${key}`;
     const token = randomUUID();
     const line = lockOwnerLine(token);
     const created = FileSpendControlStorage.createExclusive(guard, line);
     if (created !== "created") {
-      // The guarded step is a read and an unlink. A guard is only left behind
-      // when its owner died inside it, and only then is it removed.
-      const owner = parseLockOwner(FileSpendControlStorage.readOwnerLine(guard));
-      if (created === "exists" && owner && lockOwnerGone(owner)) {
-        try {
-          fs.unlinkSync(guard);
-        } catch {
-          // Someone else removed it first.
-        }
+      const held = FileSpendControlStorage.readOwnerLine(guard);
+      const owner = parseLockOwner(held);
+      if (created !== "exists" || !owner || !lockOwnerGone(owner)) return false;
+      if (!FileSpendControlStorage.reclaimLock(lockFile, stale, owner.token)) return false;
+      // The stale lock is gone now and never comes back, so its guard can go too.
+      try {
+        if (FileSpendControlStorage.readOwnerLine(guard) === held) fs.unlinkSync(guard);
+      } catch {
+        // Already gone.
       }
-      return false;
+      return true;
     }
     heldLockTokens.add(token);
     try {
@@ -538,7 +541,7 @@ export class FileSpendControlStorage implements SpendControlStorage {
       try {
         fs.unlinkSync(guard);
       } catch {
-        // Left behind: this thread or a later process clears it.
+        // Left behind: this thread, or any process once this one exits, takes the next turn.
       }
     }
     return true;
@@ -562,7 +565,7 @@ export class FileSpendControlStorage implements SpendControlStorage {
         current !== undefined &&
         owner &&
         lockOwnerGone(owner) &&
-        FileSpendControlStorage.reclaimLock(lockFile, current)
+        FileSpendControlStorage.reclaimLock(lockFile, current, owner.token)
       ) {
         continue;
       }

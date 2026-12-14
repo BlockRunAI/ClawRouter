@@ -1368,14 +1368,53 @@ describe("hourly/daily windows across processes sharing spending.json", () => {
     const { proc, stored } = sharedFile({ daily: 10 });
     const lockFile = path.join(dir!, "spending.json.lock");
     const exited = spawnSync(process.execPath, ["-e", ""]).pid;
-    const stale = `${exited}:0:${randomUUID()}`;
+    const staleToken = randomUUID();
+    const stale = `${exited}:0:${staleToken}`;
     fs.writeFileSync(lockFile, stale);
-    fs.writeFileSync(`${lockFile}.reclaim`, `${process.ppid}:0:${randomUUID()}`);
+    fs.writeFileSync(`${lockFile}.reclaim-${staleToken}`, `${process.ppid}:0:${randomUUID()}`);
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     proc().record(0.25);
 
     expect(fs.readFileSync(lockFile, "utf8")).toBe(stale);
+    expect(stored()).toEqual([]);
+  });
+
+  it("a reclaimer that died mid-reclaim does not block the next one", () => {
+    const { proc, stored } = sharedFile({ daily: 10 });
+    const lockFile = path.join(dir!, "spending.json.lock");
+    const exited = spawnSync(process.execPath, ["-e", ""]).pid;
+    const staleToken = randomUUID();
+    fs.writeFileSync(lockFile, `${exited}:0:${staleToken}`);
+    const deadGuard = `${lockFile}.reclaim-${staleToken}`;
+    fs.writeFileSync(deadGuard, `${exited}:0:${randomUUID()}`);
+
+    proc().record(0.25);
+
+    expect(stored().map((r) => r.amount)).toEqual([0.25]);
+    expect(fs.existsSync(lockFile)).toBe(false);
+    expect(fs.existsSync(deadGuard)).toBe(false);
+  });
+
+  it("a dead reclaimer's guard stays while the next one works", { timeout: 15_000 }, () => {
+    const { proc, stored } = sharedFile({ daily: 10 });
+    const lockFile = path.join(dir!, "spending.json.lock");
+    const exited = spawnSync(process.execPath, ["-e", ""]).pid;
+    const staleToken = randomUUID();
+    const deadGuardToken = randomUUID();
+    const stale = `${exited}:0:${staleToken}`;
+    const deadGuard = `${lockFile}.reclaim-${staleToken}`;
+    const deadGuardLine = `${exited}:0:${deadGuardToken}`;
+    fs.writeFileSync(lockFile, stale);
+    fs.writeFileSync(deadGuard, deadGuardLine);
+    // A live waiter already holds the turn after the dead reclaimer.
+    fs.writeFileSync(`${lockFile}.reclaim-${deadGuardToken}`, `${process.ppid}:0:${randomUUID()}`);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    proc().record(0.25);
+
+    expect(fs.readFileSync(lockFile, "utf8")).toBe(stale);
+    expect(fs.readFileSync(deadGuard, "utf8")).toBe(deadGuardLine);
     expect(stored()).toEqual([]);
   });
 
