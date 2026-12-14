@@ -270,6 +270,24 @@ describe("executeTrade consults spend policy before signing the order", () => {
     ).toBe(true);
   });
 
+  it("rejects an invalid market-sell size or limit price without touching the bet ledger", async () => {
+    const bad = "abc" as unknown as number;
+    const before = getSessionLedger().totalUsd;
+
+    for (const input of [
+      { action: "sell" as const, token_id: "123", size: bad, confirm: true },
+      { action: "sell" as const, token_id: "123", size: -10, confirm: true },
+      { ...limitBuy, price: bad },
+    ]) {
+      const r = await executeTrade(input, { spendControl: inMemoryControl() });
+
+      expect(r.isError).toBe(true);
+      expect(r.text).toMatch(/must be a positive number/i);
+      expect(getSessionLedger().totalUsd).toBe(before);
+    }
+    expect(h.clob.getOrderBook).not.toHaveBeenCalled();
+  });
+
   it("routes negRisk markets to the NegRisk exchange, so an allowlist for the plain one refuses", async () => {
     h.negRisk = true;
     const control = inMemoryControl();
