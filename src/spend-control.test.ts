@@ -2,6 +2,8 @@
  * SpendControl tests — limits, recording, window expiry, persistence.
  */
 
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -1256,6 +1258,7 @@ describe("reloadLimits (in-process proxy restart)", () => {
 describe("hourly/daily windows across processes sharing spending.json", () => {
   let dir: string | undefined;
   afterEach(() => {
+    vi.restoreAllMocks();
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
     dir = undefined;
   });
@@ -1325,6 +1328,55 @@ describe("hourly/daily windows across processes sharing spending.json", () => {
         .map((r) => r.amount)
         .sort(),
     ).toEqual([0.25, 0.5]);
+  });
+
+  it("a lock left by a process that exited is taken over", () => {
+    const { proc, stored } = sharedFile({ daily: 10 });
+    const lockFile = path.join(dir!, "spending.json.lock");
+    const exited = spawnSync(process.execPath, ["-e", ""]).pid;
+    fs.writeFileSync(lockFile, `${exited}:0:${randomUUID()}`);
+
+    proc().record(0.25);
+
+    expect(stored().map((r) => r.amount)).toEqual([0.25]);
+    expect(fs.existsSync(lockFile)).toBe(false);
+  });
+
+  it("a lock held by a live process is never taken from it", { timeout: 15_000 }, () => {
+    const { proc, stored } = sharedFile({ daily: 10 });
+    const lockFile = path.join(dir!, "spending.json.lock");
+    const live = `${process.ppid}:0:${randomUUID()}`;
+    fs.writeFileSync(lockFile, live);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const a = proc();
+
+    a.record(0.25); // waits, then skips the write rather than take the lock
+    expect(fs.readFileSync(lockFile, "utf8")).toBe(live);
+    expect(stored()).toEqual([]);
+    expect(errors).toHaveBeenCalled();
+
+    fs.unlinkSync(lockFile);
+    a.record(0.5);
+    expect(
+      stored()
+        .map((r) => r.amount)
+        .sort(),
+    ).toEqual([0.25, 0.5]);
+  });
+
+  it("a dead owner's lock stays while another waiter reclaims it", { timeout: 15_000 }, () => {
+    const { proc, stored } = sharedFile({ daily: 10 });
+    const lockFile = path.join(dir!, "spending.json.lock");
+    const exited = spawnSync(process.execPath, ["-e", ""]).pid;
+    const stale = `${exited}:0:${randomUUID()}`;
+    fs.writeFileSync(lockFile, stale);
+    fs.writeFileSync(`${lockFile}.reclaim`, `${process.ppid}:0:${randomUUID()}`);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    proc().record(0.25);
+
+    expect(fs.readFileSync(lockFile, "utf8")).toBe(stale);
+    expect(stored()).toEqual([]);
   });
 
   it("records written before ids existed merge without double-counting", () => {

@@ -18,6 +18,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
+import { threadId } from "node:worker_threads";
 import type { x402Client } from "@x402/fetch";
 import { readTextFileSync } from "./fs-read.js";
 import { CAIP2_ARC } from "./payment-chain.js";
@@ -27,7 +28,40 @@ const WALLET_DIR = path.join(homedir(), ".openclaw", "blockrun");
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const LOCK_WAIT_MS = 10;
-const LOCK_STALE_WAITS = 300;
+const LOCK_GIVE_UP_WAITS = 300;
+
+/** Lock tokens this thread holds right now. A lock naming this thread but none of these was left behind. */
+const heldLockTokens = new Set<string>();
+
+type LockOwner = { pid: number; thread: number; token: string };
+
+/** Lock file contents: who holds it, so a waiter can tell a crashed owner from a slow one. */
+function lockOwnerLine(token: string): string {
+  return `${process.pid}:${threadId}:${token}`;
+}
+
+function parseLockOwner(raw: string | undefined): LockOwner | undefined {
+  const m = raw === undefined ? null : /^(\d+):(\d+):([0-9a-f-]+)$/.exec(raw);
+  return m ? { pid: Number(m[1]), thread: Number(m[2]), token: m[3] } : undefined;
+}
+
+/**
+ * True only on positive evidence that the lock's owner is gone: its process
+ * no longer exists, or it names this very thread and no update here holds it
+ * (updates are synchronous, so this thread cannot be inside one). Anything
+ * else, including a process we may not signal, counts as alive.
+ */
+function lockOwnerGone(owner: LockOwner): boolean {
+  if (owner.pid === process.pid) {
+    return owner.thread === threadId && !heldLockTokens.has(owner.token);
+  }
+  try {
+    process.kill(owner.pid, 0);
+    return false;
+  } catch (err) {
+    return (err as { code?: string })?.code === "ESRCH";
+  }
+}
 
 export type SpendWindow = "perRequest" | "hourly" | "daily" | "session";
 
@@ -439,53 +473,126 @@ export class FileSpendControlStorage implements SpendControlStorage {
     });
   }
 
+  /**
+   * Create `file` holding `line`, only if it does not exist yet. The contents
+   * are written first and hard-linked into place, so a reader never sees the
+   * lock without its owner. Returns "exists" when someone else holds it.
+   */
+  private static createExclusive(file: string, line: string): "created" | "exists" | "failed" {
+    const tmp = `${file}.${randomUUID()}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(tmp, line, { flag: "wx", mode: 0o600 });
+      fs.linkSync(tmp, file);
+      return "created";
+    } catch (err) {
+      return (err as { code?: string })?.code === "EEXIST" ? "exists" : "failed";
+    } finally {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        // Never created.
+      }
+    }
+  }
+
+  private static readOwnerLine(file: string): string | undefined {
+    try {
+      return readTextFileSync(file);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Remove the lock whose contents were `stale`, and nothing else. Reclaimers
+   * take turns through a second lock file, and each re-reads the lock inside
+   * it, so one waiter can never delete the lock another waiter just took over.
+   * Returns false when another reclaimer has the turn.
+   */
+  private static reclaimLock(lockFile: string, stale: string): boolean {
+    const guard = `${lockFile}.reclaim`;
+    const token = randomUUID();
+    const line = lockOwnerLine(token);
+    const created = FileSpendControlStorage.createExclusive(guard, line);
+    if (created !== "created") {
+      // The guarded step is a read and an unlink. A guard is only left behind
+      // when its owner died inside it, and only then is it removed.
+      const owner = parseLockOwner(FileSpendControlStorage.readOwnerLine(guard));
+      if (created === "exists" && owner && lockOwnerGone(owner)) {
+        try {
+          fs.unlinkSync(guard);
+        } catch {
+          // Someone else removed it first.
+        }
+      }
+      return false;
+    }
+    heldLockTokens.add(token);
+    try {
+      if (FileSpendControlStorage.readOwnerLine(lockFile) === stale) fs.unlinkSync(lockFile);
+    } catch {
+      // Already gone.
+    } finally {
+      heldLockTokens.delete(token);
+      try {
+        fs.unlinkSync(guard);
+      } catch {
+        // Left behind: this thread or a later process clears it.
+      }
+    }
+    return true;
+  }
+
   private withLock(update: () => void): void {
     const lockFile = `${this.spendingFile}.lock`;
     const token = randomUUID();
-    const holder = (): string | undefined => {
-      try {
-        return readTextFileSync(lockFile);
-      } catch {
-        return undefined;
-      }
-    };
+    const line = lockOwnerLine(token);
 
     let lastHolder: string | undefined;
     let waits = 0;
     for (;;) {
-      try {
-        fs.mkdirSync(path.dirname(this.spendingFile), { recursive: true, mode: 0o700 });
-        fs.writeFileSync(lockFile, token, { flag: "wx", mode: 0o600 });
-        break;
-      } catch (err) {
-        // No lock can be created here: still try to record the spend.
-        if ((err as { code?: string })?.code !== "EEXIST") break;
+      const created = FileSpendControlStorage.createExclusive(lockFile, line);
+      if (created === "created") break;
+      // No lock can be created here: still try to record the spend.
+      if (created === "failed") break;
+      const current = FileSpendControlStorage.readOwnerLine(lockFile);
+      const owner = parseLockOwner(current);
+      if (
+        current !== undefined &&
+        owner &&
+        lockOwnerGone(owner) &&
+        FileSpendControlStorage.reclaimLock(lockFile, current)
+      ) {
+        continue;
       }
-      const current = holder();
       if (current !== lastHolder) {
         lastHolder = current;
         waits = 0;
-      } else if (waits >= LOCK_STALE_WAITS) {
-        // An update takes milliseconds, so this holder crashed.
-        try {
-          fs.unlinkSync(lockFile);
-        } catch (err) {
-          if ((err as { code?: string })?.code !== "ENOENT") break;
-        }
-        waits = 0;
-        continue;
+      } else if (waits >= LOCK_GIVE_UP_WAITS) {
+        // The holder is alive, or we cannot tell. Taking the lock from it
+        // could let its older snapshot overwrite ours, so skip this write.
+        // Recorded history is merged in again on the next save.
+        console.error(
+          `[ClawRouter] ${lockFile} is held by another process; spending data not saved this time`,
+        );
+        return;
       }
       waits += 1;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_WAIT_MS);
     }
 
+    heldLockTokens.add(token);
     try {
       update();
     } finally {
+      heldLockTokens.delete(token);
+      // Only a dead owner's lock is ever reclaimed, and we are alive, so the
+      // lock at this path is still ours unless it could not be created.
       try {
-        if (holder() === token) fs.unlinkSync(lockFile);
+        if (FileSpendControlStorage.readOwnerLine(lockFile) === line) fs.unlinkSync(lockFile);
       } catch {
-        // Left behind: the next writer clears it as stale.
+        // Left behind: this thread or a later process clears it.
       }
     }
   }
