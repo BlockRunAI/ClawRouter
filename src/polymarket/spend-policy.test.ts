@@ -446,9 +446,9 @@ describe("signUnderSpendPolicy", () => {
   it.each([
     ["an unknown outcome", new SubmitOutcomeUnknownError("no answer")],
     ["success", undefined],
-  ])("still counts %s that arrives after the reservation has expired", async (_name, failure) => {
-    // A submit that hangs for minutes outlives its two-minute hold, and the next
-    // policy check clears the expired hold away.
+  ])("holds the budget through a submit that hangs, then counts %s", async (_name, failure) => {
+    // A submit that hangs for minutes outlives the default two-minute hold. Its
+    // budget stays held, so another order cannot spend it meanwhile.
     let clock = Date.now();
     const control = new SpendControl({
       storage: new InMemorySpendControlStorage(),
@@ -458,7 +458,7 @@ describe("signUnderSpendPolicy", () => {
 
     await signUnderSpendPolicy({ spendControl: control }, quote, "test", async () => {
       clock += 3 * 60_000;
-      control.checkAmount(0.01);
+      expect(control.checkAmount(3).allowed).toBe(false);
       if (failure) throw failure;
     }).catch(() => {});
 

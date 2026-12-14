@@ -106,9 +106,9 @@ export async function signUnderSpendPolicy<T>(
   sign: () => Promise<T>,
 ): Promise<T> {
   const control = resolveSpendControl(deps);
-  const reservation = assertSpendPolicyAllows(control, quote);
-  // A hold lasts two minutes and `sign` can hang for longer on a dead connection.
-  // An expired hold has nothing left to settle, so the amount is recorded directly.
+  // Held until `sign` settles or throws below, however long it hangs, so another
+  // order cannot spend the same budget meanwhile.
+  const reservation = assertSpendPolicyAllows(control, quote, { untilReleased: true });
   const count = () => {
     if (reservation === undefined || control.settleReservation(reservation, { action })) return;
     const usd = parseQuotedAmountUsd(quote);
