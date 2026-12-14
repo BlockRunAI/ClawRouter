@@ -87,4 +87,39 @@ describe("SolanaBalanceMonitor singleflight and invalidation", () => {
     expect(cached.balance).toBe(500_000n);
     expect(getTokenAccountsByOwnerMock).toHaveBeenCalledTimes(2);
   });
+
+  it("re-reads after a payment larger than the cached balance", async () => {
+    getTokenAccountsByOwnerMock
+      .mockReturnValueOnce({ send: async () => tokenAccountResponse("1000000") })
+      .mockReturnValueOnce({ send: async () => tokenAccountResponse("200000") });
+    const monitor = new SolanaBalanceMonitor(WALLET, "https://rpc.example");
+    await monitor.checkBalance();
+
+    monitor.deductEstimated(600_000n);
+    monitor.deductEstimated(600_000n);
+
+    expect((await monitor.checkBalance()).balance).toBe(200_000n);
+    expect(getTokenAccountsByOwnerMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let a read that started before a payment overwrite its deduction", async () => {
+    const resolvers: Array<(val: unknown) => void> = [];
+    getTokenAccountsByOwnerMock.mockImplementation(() => ({
+      send: () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve);
+        }),
+    }));
+    const monitor = new SolanaBalanceMonitor(WALLET, "https://rpc.example");
+
+    const before = monitor.checkBalance();
+    monitor.deductEstimated(300_000n);
+    resolvers[0]!(tokenAccountResponse("1000000"));
+    await before;
+
+    const next = monitor.checkBalance();
+    expect(getTokenAccountsByOwnerMock).toHaveBeenCalledTimes(2);
+    resolvers[1]!(tokenAccountResponse("700000"));
+    expect((await next).balance).toBe(700_000n);
+  });
 });

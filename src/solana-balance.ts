@@ -82,8 +82,15 @@ export class SolanaBalanceMonitor {
   }
 
   deductEstimated(amountMicros: bigint): void {
+    // Same rules as BalanceMonitor.deductEstimated: no older read may write
+    // over the deduction, and a deduction the cache cannot cover forces a re-read.
+    this.cacheEpoch++;
+    this.inflightFetch = null;
     if (this.cachedBalance !== null && this.cachedBalance >= amountMicros) {
       this.cachedBalance -= amountMicros;
+    } else {
+      this.cachedBalance = null;
+      this.cachedAt = 0;
     }
   }
 
