@@ -440,7 +440,7 @@ export class FileSpendControlStorage implements SpendControlStorage {
    * erase an operator's hand-edit to spending.json seconds after they made it.
    */
   saveHistory(history: SpendRecord[]): void {
-    this.withLock(() => {
+    this.withLock(true, () => {
       let storedLimits: SpendLimits = {};
       let storedHistory: SpendRecord[] = [];
       try {
@@ -467,7 +467,7 @@ export class FileSpendControlStorage implements SpendControlStorage {
    * window is the write itself, not the whole command.
    */
   saveLimits(limits: SpendLimits, expect?: SpendLimits): void {
-    const ran = this.withLock(() => {
+    const ran = this.withLock(false, () => {
       let current: { limits: SpendLimits; history: SpendRecord[] } | null;
       try {
         current = this.load();
@@ -566,8 +566,11 @@ export class FileSpendControlStorage implements SpendControlStorage {
     return gone;
   }
 
-  /** Run `update` under the lock. Returns false when the lock stayed held and `update` never ran. */
-  private withLock(update: () => void): boolean {
+  /**
+   * Run `update` under the lock. Returns false when `update` never ran: the
+   * lock stayed held, or it could not be created and `unlockedOk` is false.
+   */
+  private withLock(unlockedOk: boolean, update: () => void): boolean {
     const lockFile = `${this.spendingFile}.lock`;
     const token = randomUUID();
     const line = lockOwnerLine(token);
@@ -577,8 +580,13 @@ export class FileSpendControlStorage implements SpendControlStorage {
     for (;;) {
       const created = FileSpendControlStorage.createExclusive(lockFile, line);
       if (created === "created") break;
-      // No lock can be created here: still try to record the spend.
-      if (created === "failed") break;
+      // No lock can be created here. Spend is still recorded, since dropping
+      // it would reopen a window, but a policy edit is refused rather than
+      // reported as written without the lock.
+      if (created === "failed") {
+        if (unlockedOk) break;
+        return false;
+      }
       const current = FileSpendControlStorage.readOwnerLine(lockFile);
       const owner = parseLockOwner(current);
       if (

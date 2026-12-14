@@ -27,9 +27,10 @@ import {
   type JobPollScope,
 } from "./spend-control.js";
 
-/** Lets a test make one fs.unlinkSync call fail; every other call is the real one. */
+/** Lets a test make one fs.unlinkSync or fs.linkSync call fail; every other call is the real one. */
 const unlinkFault = vi.hoisted(() => ({
   before: undefined as ((file: string) => void) | undefined,
+  beforeLink: undefined as ((file: string) => void) | undefined,
 }));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -37,7 +38,16 @@ vi.mock("node:fs", async (importOriginal) => {
     unlinkFault.before?.(String(file));
     actual.unlinkSync(file);
   };
-  return { ...actual, default: { ...actual, unlinkSync }, unlinkSync };
+  const linkSync = (existing: fs.PathLike, file: fs.PathLike) => {
+    unlinkFault.beforeLink?.(String(file));
+    actual.linkSync(existing, file);
+  };
+  return {
+    ...actual,
+    default: { ...actual, unlinkSync, linkSync },
+    unlinkSync,
+    linkSync,
+  };
 });
 
 function createControl(nowMs = Date.now()) {
@@ -1274,6 +1284,7 @@ describe("hourly/daily windows across processes sharing spending.json", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     unlinkFault.before = undefined;
+    unlinkFault.beforeLink = undefined;
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
     dir = undefined;
   });
@@ -1462,7 +1473,69 @@ describe("hourly/daily windows across processes sharing spending.json", () => {
     expect(fs.existsSync(deadGuard)).toBe(false);
   });
 
-  it("a stale lock that cannot be removed ends in a skipped write", { timeout: 15_000 }, () => {
+  it(
+    "reclaimers overlapping a failed removal leave a new writer's lock alone",
+    { timeout: 30_000 },
+    () => {
+      const { proc, stored } = sharedFile({ daily: 10 });
+      const lockFile = path.join(dir!, "spending.json.lock");
+      const exited = spawnSync(process.execPath, ["-e", ""]).pid;
+      const staleToken = randomUUID();
+      const stale = `${exited}:0:${staleToken}`;
+      const deadGuard = `${lockFile}.reclaim-${staleToken}`;
+      fs.writeFileSync(lockFile, stale);
+      fs.writeFileSync(deadGuard, `${exited}:0:${randomUUID()}`);
+      const newWriter = `${process.ppid}:0:${randomUUID()}`;
+      const a = proc();
+      const b = proc();
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      let lockUnlinks = 0;
+      let lockDuringOverlap: string | undefined;
+      unlinkFault.before = (file) => {
+        if (file !== lockFile) return;
+        lockUnlinks += 1;
+        if (lockUnlinks !== 1) return;
+        // A holds the turn and is about to remove the stale lock. B reclaims
+        // the same lock meanwhile and must not touch it.
+        b.record(0.5);
+        lockDuringOverlap = fs.readFileSync(lockFile, "utf8");
+        // A's removal then fails, and a new writer owns the path before A retries.
+        fs.writeFileSync(lockFile, newWriter);
+        throw Object.assign(new Error("EPERM: injected"), { code: "EPERM" });
+      };
+
+      a.record(0.25);
+      b.record(0.125);
+
+      expect(lockDuringOverlap).toBe(stale);
+      expect(lockUnlinks).toBe(1);
+      expect(fs.readFileSync(lockFile, "utf8")).toBe(newWriter);
+      expect(stored()).toEqual([]);
+    },
+  );
+
+  it("a policy write is refused when no lock can be created", () => {
+    const { proc, stored } = sharedFile({ daily: 10 });
+    const file = path.join(dir!, "spending.json");
+    const lockFile = `${file}.lock`;
+    unlinkFault.beforeLink = (target) => {
+      if (target === lockFile) throw Object.assign(new Error("EPERM: injected"), { code: "EPERM" });
+    };
+    const a = proc();
+    const storedDaily = () =>
+      (JSON.parse(fs.readFileSync(file, "utf8")) as { limits: { daily?: number } }).limits.daily;
+
+    expect(() => a.setLimit("daily", 1)).toThrow(SpendFileBusyError);
+    expect(a.getLimits().daily).toBe(10);
+    expect(storedDaily()).toBe(10);
+
+    // Recorded spend is still written: dropping it would reopen the window.
+    a.record(0.25);
+    expect(stored().map((r) => r.amount)).toEqual([0.25]);
+  });
+
+  it("a stale lock that cannot be removed ends in a skipped write",{ timeout: 15_000 }, () => {
     const { proc, stored } = sharedFile({ daily: 10 });
     const lockFile = path.join(dir!, "spending.json.lock");
     const exited = spawnSync(process.execPath, ["-e", ""]).pid;
