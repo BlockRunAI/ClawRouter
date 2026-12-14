@@ -266,8 +266,10 @@ describe("API-key rail", () => {
     expect(spendControl.getSpending("daily")).toBeCloseTo(estimateUsd(body), 6);
 
     const res = await send(p, body);
-    expect(res.ok).toBe(false);
-    expect(await res.text()).toContain("Daily limit exceeded");
+    expect(res.status).toBe(403);
+    const refusal = (await res.json()) as { error: { type: string; message: string } };
+    expect(refusal.error.type).toBe("spend_policy_denied");
+    expect(refusal.error.message).toContain("Daily limit exceeded");
     expect((await send(p, request(FREE_UPSTREAM))).status).toBe(200);
     expect(billed).toEqual(["/v1/messages"]);
   });

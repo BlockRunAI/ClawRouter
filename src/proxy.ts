@@ -5158,6 +5158,16 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           );
         } catch (err) {
           if (refuseOverCostCap(res, err)) return;
+          if (err instanceof SpendPolicyError && !res.headersSent) {
+            // A local refusal, answered like the chat path: 403, not an upstream 502.
+            res.writeHead(403, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: { message: err.message, type: "spend_policy_denied", status: 403 },
+              }),
+            );
+            return;
+          }
           const clientGone = isClientAbortError(err, res);
           if (!clientGone) options.onError?.(err instanceof Error ? err : new Error(String(err)));
           if (clientGone) {
