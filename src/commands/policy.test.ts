@@ -265,6 +265,22 @@ describe("runPolicyCommand (in-memory store)", () => {
     expect(live.check(1).allowed).toBe(false);
   });
 
+  it("a clear that did not land, read back from a file that went bad, is not reported as done", () => {
+    const { run, live, storage } = memory();
+    expect(run(["limit", "daily", "5"]).isError).toBeFalsy();
+    vi.spyOn(storage, "saveLimits").mockImplementationOnce(() => {
+      vi.spyOn(storage, "load").mockImplementation(() => {
+        throw new UnreadableSpendPolicyError("EIO");
+      });
+    });
+
+    const res = run(["limit", "daily", "clear"]);
+
+    expect(res.isError).toBe(true);
+    expect(res.text).not.toMatch(/now unset/);
+    expect(live.check(1).allowed).toBe(false);
+  });
+
   it("refuses a stale instance's write before it can drop a sibling key, and adopts what landed", () => {
     const { storage, openControl } = memory();
     const stale = new SpendControl({ storage }); // opened before the blocklist landed

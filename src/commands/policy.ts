@@ -278,6 +278,15 @@ export function runPolicyCommand(
   if (expected === undefined) delete expectedAll[key];
   else expectedAll[key] = expected;
   const afterControl = openControl();
+  const unreadable = afterControl.getPolicyFileError();
+  if (unreadable !== undefined) {
+    // An unreadable file loads as empty limits, which can look exactly like a
+    // clear that landed. Refuse payments on the live signer rather than trust it.
+    live?.adoptLimitsFrom(afterControl);
+    return fail(
+      `${key} could not be confirmed on disk: ${unreadable}\nRepair or delete spending.json, then run "policy" to see what it holds`,
+    );
+  }
   const after = afterControl.getLimits() as Record<string, unknown>;
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after), key])];
   const drift = keys.filter((k) => JSON.stringify(after[k]) !== JSON.stringify(expectedAll[k]));
