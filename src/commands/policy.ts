@@ -277,12 +277,15 @@ export function runPolicyCommand(
   const expectedAll = { ...before } as Record<string, unknown>;
   if (expected === undefined) delete expectedAll[key];
   else expectedAll[key] = expected;
-  const after = openControl().getLimits() as Record<string, unknown>;
+  const afterControl = openControl();
+  const after = afterControl.getLimits() as Record<string, unknown>;
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after), key])];
   const drift = keys.filter((k) => JSON.stringify(after[k]) !== JSON.stringify(expectedAll[k]));
   if (drift.length > 0) {
-    // The setter already changed the live limits; go back to enforcing what disk holds.
-    live?.reloadLimits();
+    // The setter already changed the live limits; go back to enforcing what
+    // disk holds. Adopt the read just made rather than reading again: a failed
+    // second read would leave the unsaved change in force.
+    live?.adoptLimitsFrom(afterControl);
     const show = (v: unknown) => (v === undefined ? "(unset)" : JSON.stringify(v));
     const detail = drift.map((k) => `${k} ${show(after[k])} vs ${show(expectedAll[k])}`).join("; ");
     return fail(

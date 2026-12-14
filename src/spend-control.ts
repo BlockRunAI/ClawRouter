@@ -586,6 +586,19 @@ export class SpendControl {
     this.limitsDirty = false;
   }
 
+  /**
+   * Take on the limits `fresh` just read from storage, refusal state included,
+   * without reading storage again. A write that did not land uses this to put
+   * the live limits back to what spending.json holds: a second read could
+   * fail, and reloadLimits() would then keep the unsaved change in force.
+   */
+  adoptLimitsFrom(fresh: SpendControl): void {
+    this.policyFileBroken = fresh.policyFileBroken;
+    this.limits = cloneLimits(fresh.limits);
+    this.diskLimits = cloneLimits(fresh.diskLimits);
+    this.limitsDirty = false;
+  }
+
   check(
     estimatedCost: number,
     counterparty?: CounterpartyInfo,
