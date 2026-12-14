@@ -281,6 +281,8 @@ export function runPolicyCommand(
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after), key])];
   const drift = keys.filter((k) => JSON.stringify(after[k]) !== JSON.stringify(expectedAll[k]));
   if (drift.length > 0) {
+    // The setter already changed the live limits; go back to enforcing what disk holds.
+    live?.reloadLimits();
     const show = (v: unknown) => (v === undefined ? "(unset)" : JSON.stringify(v));
     const detail = drift.map((k) => `${k} ${show(after[k])} vs ${show(expectedAll[k])}`).join("; ");
     return fail(

@@ -213,6 +213,20 @@ describe("runPolicyCommand (in-memory store)", () => {
     expect(res.text).toMatch(/Write did not land/);
   });
 
+  it("a write that did not land leaves the live signer enforcing what disk holds", () => {
+    const { run, live, storage } = memory();
+    expect(run(["limit", "daily", "5"]).isError).toBeFalsy();
+    vi.spyOn(storage, "saveLimits").mockImplementationOnce(() => {});
+
+    const res = run(["limit", "daily", "clear"]);
+
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/Write did not land/);
+    expect(storage.load()?.limits.daily).toBe(5);
+    expect(live.getLimits().daily).toBe(5);
+    expect(live.check(6).allowed).toBe(false);
+  });
+
   it("refuses a stale instance's write before it can drop a sibling key, and adopts what landed", () => {
     const { storage, openControl } = memory();
     const stale = new SpendControl({ storage }); // opened before the blocklist landed
