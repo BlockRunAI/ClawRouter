@@ -53,6 +53,8 @@ const paymentStore = new AsyncLocalStorage<
     batchPaymentOut?: boolean;
     /** The current attempt's paid 200 has arrived and its body is still being read. */
     paidAnswerArriving?: boolean;
+    /** Returns this request's hold on the wallet balance (see the pre-request balance check). */
+    releaseBalanceHold?: () => void;
   } & JobPollScope
 >();
 import { finished, Readable, Transform } from "node:stream";
@@ -5283,6 +5285,10 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           res.write("data: [DONE]\n\n");
           res.end();
         }
+      } finally {
+        // The response is done (and any deduction applied): stop holding its
+        // estimate against the wallet balance.
+        paymentStore.getStore()?.releaseBalanceHold?.();
       }
     }); // end paymentStore.run()
 
@@ -7278,11 +7284,19 @@ async function proxyRequest(
       // their first byte until past OpenClaw's ~10-15s silence timeout. On
       // timeout we proceed optimistically; the in-flight RPC still resolves in
       // the background and warms the monitor's cache for the next request.
+      //
+      // A sufficient check holds this request's estimate against the balance
+      // until the request ends, so concurrent requests cannot all pass on the
+      // same balance. The request handler returns it once proxyRequest is done.
       let sufficiency: Awaited<ReturnType<typeof balanceMonitor.checkSufficient>> | null = null;
       let balanceCheckTimer: ReturnType<typeof setTimeout> | undefined;
+      const check = balanceMonitor.checkSufficient(
+        bufferedCostMicros,
+        preflightEstimatedCostMicros,
+      );
       try {
         sufficiency = await Promise.race([
-          balanceMonitor.checkSufficient(bufferedCostMicros),
+          check,
           new Promise<null>((resolve) => {
             balanceCheckTimer = setTimeout(() => {
               console.warn(
@@ -7298,6 +7312,17 @@ async function proxyRequest(
         );
       } finally {
         clearTimeout(balanceCheckTimer);
+      }
+      const store = paymentStore.getStore();
+      if (sufficiency) {
+        if (store) store.releaseBalanceHold = sufficiency.release;
+        else sufficiency.release?.();
+      } else {
+        // Timed out: this request went ahead unchecked, so it holds nothing.
+        check.then(
+          (late) => late.release?.(),
+          () => {},
+        );
       }
 
       if (sufficiency && (sufficiency.info.isEmpty || !sufficiency.sufficient)) {

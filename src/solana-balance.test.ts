@@ -87,4 +87,20 @@ describe("SolanaBalanceMonitor singleflight and invalidation", () => {
     expect(cached.balance).toBe(500_000n);
     expect(getTokenAccountsByOwnerMock).toHaveBeenCalledTimes(2);
   });
+
+  it("holds an admitted estimate so concurrent checks see what it leaves", async () => {
+    getTokenAccountsByOwnerMock.mockReturnValue({
+      send: async () => tokenAccountResponse("300000"),
+    });
+    const monitor = new SolanaBalanceMonitor(WALLET, "https://rpc.example");
+
+    const [a, b] = await Promise.all([
+      monitor.checkSufficient(300_000n, 200_000n),
+      monitor.checkSufficient(300_000n, 200_000n),
+    ]);
+    expect([a.sufficient, b.sufficient].sort()).toEqual([false, true]);
+
+    (a.sufficient ? a : b).release?.();
+    expect((await monitor.checkSufficient(300_000n)).sufficient).toBe(true);
+  });
 });
