@@ -238,7 +238,11 @@ export function runPolicyCommand(
   const control = live ?? openControl();
   const broken = control.getPolicyFileError();
   if (broken !== undefined) {
-    return fail(`${broken}\nNothing was written; repair or delete spending.json, then retry.`);
+    return fail(
+      live
+        ? `${broken}\nNothing was written; the running proxy refuses all payments until it reloads. Repair or delete spending.json, then restart the proxy (or the OpenClaw gateway).`
+        : `${broken}\nNothing was written; repair or delete spending.json, then retry.`,
+    );
   }
   if (plan.kind === "show") return { text: formatPolicy(control.getLimits()) };
   // What disk held before this write — the baseline the landed-check compares
@@ -282,9 +286,14 @@ export function runPolicyCommand(
   if (unreadable !== undefined) {
     // An unreadable file loads as empty limits, which can look exactly like a
     // clear that landed. Refuse payments on the live signer rather than trust it.
+    // The live signer now refuses every payment and only reloadLimits() (run on
+    // proxy start) clears that, so a repair alone does not bring it back.
     live?.adoptLimitsFrom(afterControl);
     return fail(
-      `${key} could not be confirmed on disk: ${unreadable}\nRepair or delete spending.json, then run "policy" to see what it holds`,
+      `${key} could not be confirmed on disk: ${unreadable}\n` +
+        (live
+          ? `The running proxy now refuses all payments. Repair or delete spending.json, then restart the proxy (or the OpenClaw gateway) to reload it`
+          : `Repair or delete spending.json, then run "policy" to see what it holds`),
     );
   }
   const after = afterControl.getLimits() as Record<string, unknown>;

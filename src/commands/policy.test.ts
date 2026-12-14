@@ -262,6 +262,11 @@ describe("runPolicyCommand (in-memory store)", () => {
     const res = run(["limit", "daily", "clear"]);
 
     expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/restart the proxy/);
+    expect(live.check(1).allowed).toBe(false);
+    // Repairing the file alone does not clear the refusal; the next command says to restart.
+    vi.restoreAllMocks();
+    expect(run([]).text).toMatch(/restart the proxy/);
     expect(live.check(1).allowed).toBe(false);
   });
 
