@@ -17,7 +17,7 @@ All notable changes to ClawRouter.
   end, and the retry gets its answer, or `payment_in_doubt` if it failed after
   it may have been charged. Solana batch payments are kept the same way. On
   Base and Arc, for every model but Fable 5.2, a hang-up still stops the call
-  before the gateway charges for it.
+  before the gateway charges for it. Reported by @ZeroOps-HQ in #745.
 - **A request deadline that cuts into a paid answer** now ends as
   `payment_in_doubt`, kept for an identical retry, instead of a timeout that
   let the retry pay again.
@@ -182,6 +182,9 @@ All notable changes to ClawRouter.
 
 Spend limits now cover several cases where money could move uncounted, past a
 cap, or twice for one request.
+
+Thanks to @ZeroOps-HQ, who found the parallel-payment, unreadable
+`spending.json` and unconfirmed-withdrawal gaps in #745.
 
 ### Fixed
 
