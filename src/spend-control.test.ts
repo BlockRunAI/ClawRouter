@@ -21,10 +21,24 @@ import {
   UnreadableSpendPolicyError,
   setSharedSpendControl,
   SpendPolicyError,
+  SpendFileBusyError,
   CAIP2_BASE,
   CAIP2_SOLANA_MAINNET,
   type JobPollScope,
 } from "./spend-control.js";
+
+/** Lets a test make one fs.unlinkSync call fail; every other call is the real one. */
+const unlinkFault = vi.hoisted(() => ({
+  before: undefined as ((file: string) => void) | undefined,
+}));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const unlinkSync = (file: fs.PathLike) => {
+    unlinkFault.before?.(String(file));
+    actual.unlinkSync(file);
+  };
+  return { ...actual, default: { ...actual, unlinkSync }, unlinkSync };
+});
 
 function createControl(nowMs = Date.now()) {
   let clock = nowMs;
@@ -1259,6 +1273,7 @@ describe("hourly/daily windows across processes sharing spending.json", () => {
   let dir: string | undefined;
   afterEach(() => {
     vi.restoreAllMocks();
+    unlinkFault.before = undefined;
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
     dir = undefined;
   });
@@ -1416,6 +1431,73 @@ describe("hourly/daily windows across processes sharing spending.json", () => {
     expect(fs.readFileSync(lockFile, "utf8")).toBe(stale);
     expect(fs.readFileSync(deadGuard, "utf8")).toBe(deadGuardLine);
     expect(stored()).toEqual([]);
+  });
+
+  it("a dead reclaimer's guard stays until the stale lock is really gone", () => {
+    const { proc, stored } = sharedFile({ daily: 10 });
+    const lockFile = path.join(dir!, "spending.json.lock");
+    const exited = spawnSync(process.execPath, ["-e", ""]).pid;
+    const staleToken = randomUUID();
+    const deadGuard = `${lockFile}.reclaim-${staleToken}`;
+    const deadGuardLine = `${exited}:0:${randomUUID()}`;
+    fs.writeFileSync(lockFile, `${exited}:0:${staleToken}`);
+    fs.writeFileSync(deadGuard, deadGuardLine);
+    // The first removal of the stale lock fails. Until a later one succeeds,
+    // the dead guard must stay exactly as it was: were it removed, a second
+    // reclaimer could take a fresh guard by that name and race the first.
+    const guardAtUnlink: (string | undefined)[] = [];
+    unlinkFault.before = (file) => {
+      if (file !== lockFile) return;
+      guardAtUnlink.push(fs.existsSync(deadGuard) ? fs.readFileSync(deadGuard, "utf8") : undefined);
+      if (guardAtUnlink.length === 1) {
+        throw Object.assign(new Error("EPERM: injected"), { code: "EPERM" });
+      }
+    };
+
+    proc().record(0.25);
+
+    expect(guardAtUnlink.slice(0, 2)).toEqual([deadGuardLine, deadGuardLine]);
+    expect(stored().map((r) => r.amount)).toEqual([0.25]);
+    expect(fs.existsSync(lockFile)).toBe(false);
+    expect(fs.existsSync(deadGuard)).toBe(false);
+  });
+
+  it("a stale lock that cannot be removed ends in a skipped write", { timeout: 15_000 }, () => {
+    const { proc, stored } = sharedFile({ daily: 10 });
+    const lockFile = path.join(dir!, "spending.json.lock");
+    const exited = spawnSync(process.execPath, ["-e", ""]).pid;
+    const stale = `${exited}:0:${randomUUID()}`;
+    fs.writeFileSync(lockFile, stale);
+    unlinkFault.before = (file) => {
+      if (file === lockFile) throw Object.assign(new Error("EPERM: injected"), { code: "EPERM" });
+    };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    proc().record(0.25); // returns after the bounded wait instead of looping
+
+    expect(fs.readFileSync(lockFile, "utf8")).toBe(stale);
+    expect(stored()).toEqual([]);
+    expect(errors).toHaveBeenCalled();
+  });
+
+  it("a policy write that cannot take the lock changes nothing", { timeout: 15_000 }, () => {
+    const { proc } = sharedFile({ daily: 10 });
+    const file = path.join(dir!, "spending.json");
+    const lockFile = `${file}.lock`;
+    fs.writeFileSync(lockFile, `${process.ppid}:0:${randomUUID()}`);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const a = proc();
+    const storedDaily = () =>
+      (JSON.parse(fs.readFileSync(file, "utf8")) as { limits: { daily?: number } }).limits.daily;
+
+    expect(() => a.setLimit("daily", 1)).toThrow(SpendFileBusyError);
+    expect(a.getLimits().daily).toBe(10);
+    expect(storedDaily()).toBe(10);
+
+    // Once the lock is free, the same edit lands without a false conflict.
+    fs.unlinkSync(lockFile);
+    a.setLimit("daily", 1);
+    expect(storedDaily()).toBe(1);
   });
 
   it("records written before ids existed merge without double-counting", () => {

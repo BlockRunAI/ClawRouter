@@ -328,6 +328,17 @@ export class SpendPolicyConflictError extends Error {
   }
 }
 
+/**
+ * Thrown by a limits write that could not take the spending.json lock in
+ * time: another process holds it. Nothing was written; the caller retries.
+ */
+export class SpendFileBusyError extends Error {
+  constructor() {
+    super("spending.json is locked by another process; nothing was written");
+    this.name = "SpendFileBusyError";
+  }
+}
+
 export class FileSpendControlStorage implements SpendControlStorage {
   private readonly spendingFile: string;
 
@@ -456,7 +467,7 @@ export class FileSpendControlStorage implements SpendControlStorage {
    * window is the write itself, not the whole command.
    */
   saveLimits(limits: SpendLimits, expect?: SpendLimits): void {
-    this.withLock(() => {
+    const ran = this.withLock(() => {
       let current: { limits: SpendLimits; history: SpendRecord[] } | null;
       try {
         current = this.load();
@@ -471,6 +482,8 @@ export class FileSpendControlStorage implements SpendControlStorage {
       }
       this.save({ limits, history: current?.history ?? [] });
     });
+    // History is merged in again on the next save, a policy edit is not: say so.
+    if (!ran) throw new SpendFileBusyError();
   }
 
   /**
@@ -510,8 +523,9 @@ export class FileSpendControlStorage implements SpendControlStorage {
    * winner re-reads the lock inside it, so one waiter can never delete the
    * lock another waiter just took over. A guard is never removed while the
    * lock it guards may still be there: if its owner died inside it, the next
-   * turn goes through a guard named after that owner instead. Returns false
-   * when another reclaimer has the turn.
+   * turn goes through a guard named after that owner instead. Returns true
+   * only once the stale lock is known to be gone, false when another
+   * reclaimer has the turn or removal could not be confirmed.
    */
   private static reclaimLock(lockFile: string, stale: string, key: string): boolean {
     const guard = `${lockFile}.reclaim-${key}`;
@@ -532,10 +546,15 @@ export class FileSpendControlStorage implements SpendControlStorage {
       return true;
     }
     heldLockTokens.add(token);
+    let gone = false;
     try {
-      if (FileSpendControlStorage.readOwnerLine(lockFile) === stale) fs.unlinkSync(lockFile);
-    } catch {
-      // Already gone.
+      // Anything else at the path is a newer lock: the stale one is gone either way.
+      if (readTextFileSync(lockFile) === stale) fs.unlinkSync(lockFile);
+      gone = true;
+    } catch (err) {
+      // Only "no such file" proves it is gone. After any other failure it may
+      // still be there, so the caller must keep its guards and wait.
+      gone = (err as { code?: string })?.code === "ENOENT";
     } finally {
       heldLockTokens.delete(token);
       try {
@@ -544,10 +563,11 @@ export class FileSpendControlStorage implements SpendControlStorage {
         // Left behind: this thread, or any process once this one exits, takes the next turn.
       }
     }
-    return true;
+    return gone;
   }
 
-  private withLock(update: () => void): void {
+  /** Run `update` under the lock. Returns false when the lock stayed held and `update` never ran. */
+  private withLock(update: () => void): boolean {
     const lockFile = `${this.spendingFile}.lock`;
     const token = randomUUID();
     const line = lockOwnerLine(token);
@@ -579,7 +599,7 @@ export class FileSpendControlStorage implements SpendControlStorage {
         console.error(
           `[ClawRouter] ${lockFile} is held by another process; spending data not saved this time`,
         );
-        return;
+        return false;
       }
       waits += 1;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_WAIT_MS);
@@ -588,6 +608,7 @@ export class FileSpendControlStorage implements SpendControlStorage {
     heldLockTokens.add(token);
     try {
       update();
+      return true;
     } finally {
       heldLockTokens.delete(token);
       // Only a dead owner's lock is ever reclaimed, and we are alive, so the
@@ -1182,6 +1203,11 @@ export class SpendControl {
           } catch {
             /* keep the in-memory limits; the conflict below is still the right answer */
           }
+        } else if (err instanceof SpendFileBusyError) {
+          // Nothing reached disk: go back to what this instance last read, so
+          // the baseline stays true and a retry does not falsely conflict.
+          this.limits = cloneLimits(this.diskLimits);
+          this.limitsDirty = false;
         }
         throw err;
       }
