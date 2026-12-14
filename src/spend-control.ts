@@ -26,6 +26,8 @@ const WALLET_DIR = path.join(homedir(), ".openclaw", "blockrun");
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+const LOCK_WAIT_MS = 10;
+const LOCK_STALE_WAITS = 300;
 
 export type SpendWindow = "perRequest" | "hourly" | "daily" | "session";
 
@@ -393,16 +395,23 @@ export class FileSpendControlStorage implements SpendControlStorage {
    * erase an operator's hand-edit to spending.json seconds after they made it.
    */
   saveHistory(history: SpendRecord[]): void {
-    let storedLimits: SpendLimits = {};
-    try {
-      const current = this.load();
-      if (current) storedLimits = current.limits;
-    } catch {
-      // A malformed policy list on disk: leave the file alone rather than
-      // overwrite it with a version that drops what we could not parse.
-      return;
-    }
-    this.save({ limits: storedLimits, history });
+    this.withLock(() => {
+      let storedLimits: SpendLimits = {};
+      let storedHistory: SpendRecord[] = [];
+      try {
+        const current = this.load();
+        if (current) {
+          storedLimits = current.limits;
+          const cutoff = Date.now() - DAY_MS;
+          storedHistory = current.history.filter((r) => r.timestamp >= cutoff);
+        }
+      } catch {
+        // A malformed policy list on disk: leave the file alone rather than
+        // overwrite it with a version that drops what we could not parse.
+        return;
+      }
+      this.save({ limits: storedLimits, history: mergeSpendHistory(storedHistory, history) });
+    });
   }
 
   /**
@@ -413,19 +422,72 @@ export class FileSpendControlStorage implements SpendControlStorage {
    * window is the write itself, not the whole command.
    */
   saveLimits(limits: SpendLimits, expect?: SpendLimits): void {
-    let current: { limits: SpendLimits; history: SpendRecord[] } | null;
+    this.withLock(() => {
+      let current: { limits: SpendLimits; history: SpendRecord[] } | null;
+      try {
+        current = this.load();
+      } catch {
+        return; // malformed policy on disk: leave the file alone, as saveHistory does
+      }
+      if (
+        expect !== undefined &&
+        canonicalLimits(current?.limits ?? {}) !== canonicalLimits(expect)
+      ) {
+        throw new SpendPolicyConflictError();
+      }
+      this.save({ limits, history: current?.history ?? [] });
+    });
+  }
+
+  private withLock(update: () => void): void {
+    const lockFile = `${this.spendingFile}.lock`;
+    const token = randomUUID();
+    const holder = (): string | undefined => {
+      try {
+        return readTextFileSync(lockFile);
+      } catch {
+        return undefined;
+      }
+    };
+
+    let lastHolder: string | undefined;
+    let waits = 0;
+    for (;;) {
+      try {
+        fs.mkdirSync(path.dirname(this.spendingFile), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(lockFile, token, { flag: "wx", mode: 0o600 });
+        break;
+      } catch (err) {
+        // No lock can be created here: still try to record the spend.
+        if ((err as { code?: string })?.code !== "EEXIST") break;
+      }
+      const current = holder();
+      if (current !== lastHolder) {
+        lastHolder = current;
+        waits = 0;
+      } else if (waits >= LOCK_STALE_WAITS) {
+        // An update takes milliseconds, so this holder crashed.
+        try {
+          fs.unlinkSync(lockFile);
+        } catch (err) {
+          if ((err as { code?: string })?.code !== "ENOENT") break;
+        }
+        waits = 0;
+        continue;
+      }
+      waits += 1;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_WAIT_MS);
+    }
+
     try {
-      current = this.load();
-    } catch {
-      return; // malformed policy on disk: leave the file alone, as saveHistory does
+      update();
+    } finally {
+      try {
+        if (holder() === token) fs.unlinkSync(lockFile);
+      } catch {
+        // Left behind: the next writer clears it as stale.
+      }
     }
-    if (
-      expect !== undefined &&
-      canonicalLimits(current?.limits ?? {}) !== canonicalLimits(expect)
-    ) {
-      throw new SpendPolicyConflictError();
-    }
-    this.save({ limits, history: current?.history ?? [] });
   }
 }
 

@@ -1306,6 +1306,27 @@ describe("hourly/daily windows across processes sharing spending.json", () => {
     expect(b.getSpending("daily")).toBeCloseTo(0.875);
   });
 
+  it("a payment landing between another process's merge and write survives", () => {
+    const { proc, stored } = sharedFile({ daily: 10 });
+    const storage = new FileSpendControlStorage(path.join(dir!, "spending.json"));
+    const a = new SpendControl({ storage });
+    const b = proc();
+
+    const load = storage.load.bind(storage);
+    vi.spyOn(storage, "load").mockImplementationOnce(() => {
+      const data = load();
+      b.record(0.5);
+      return data;
+    });
+    a.record(0.25);
+
+    expect(
+      stored()
+        .map((r) => r.amount)
+        .sort(),
+    ).toEqual([0.25, 0.5]);
+  });
+
   it("records written before ids existed merge without double-counting", () => {
     const { proc, stored } = sharedFile({ hourly: 1 });
     const legacy = { timestamp: Date.now() - 1000, amount: 0.3 };
