@@ -13,6 +13,7 @@ import {
   CAIP2_SOLANA_MAINNET,
   InMemorySpendControlStorage,
   SpendControl,
+  UnreadableSpendPolicyError,
   registerSpendPolicyHook,
 } from "../spend-control.js";
 
@@ -211,6 +212,78 @@ describe("runPolicyCommand (in-memory store)", () => {
     });
     expect(res.isError).toBe(true);
     expect(res.text).toMatch(/Write did not land/);
+  });
+
+  it("a write that did not land leaves the live signer enforcing what disk holds", () => {
+    const { run, live, storage } = memory();
+    expect(run(["limit", "daily", "5"]).isError).toBeFalsy();
+    vi.spyOn(storage, "saveLimits").mockImplementationOnce(() => {});
+
+    const res = run(["limit", "daily", "clear"]);
+
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/Write did not land/);
+    expect(storage.load()?.limits.daily).toBe(5);
+    expect(live.getLimits().daily).toBe(5);
+    expect(live.check(6).allowed).toBe(false);
+  });
+
+  it("a write that did not land is undone on the live signer even if storage cannot be read again", () => {
+    const { run, live, storage } = memory();
+    expect(run(["limit", "daily", "5"]).isError).toBeFalsy();
+    const load = storage.load.bind(storage);
+    vi.spyOn(storage, "saveLimits").mockImplementationOnce(() => {
+      // The landed-check read succeeds; any read after it fails.
+      vi.spyOn(storage, "load")
+        .mockImplementationOnce(load)
+        .mockImplementation(() => {
+          throw new UnreadableSpendPolicyError("EIO");
+        });
+    });
+
+    const res = run(["limit", "daily", "clear"]);
+
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/Write did not land/);
+    expect(live.getLimits().daily).toBe(5);
+    expect(live.check(6).allowed).toBe(false);
+  });
+
+  it("a write that did not land, read back from a file that went bad, refuses every payment", () => {
+    const { run, live, storage } = memory();
+    expect(run(["limit", "hourly", "1"]).isError).toBeFalsy();
+    expect(run(["limit", "daily", "5"]).isError).toBeFalsy();
+    vi.spyOn(storage, "saveLimits").mockImplementationOnce(() => {
+      vi.spyOn(storage, "load").mockImplementation(() => {
+        throw new UnreadableSpendPolicyError("EIO");
+      });
+    });
+
+    const res = run(["limit", "daily", "clear"]);
+
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/restart the proxy/);
+    expect(live.check(1).allowed).toBe(false);
+    // Repairing the file alone does not clear the refusal; the next command says to restart.
+    vi.restoreAllMocks();
+    expect(run([]).text).toMatch(/restart the proxy/);
+    expect(live.check(1).allowed).toBe(false);
+  });
+
+  it("a clear that did not land, read back from a file that went bad, is not reported as done", () => {
+    const { run, live, storage } = memory();
+    expect(run(["limit", "daily", "5"]).isError).toBeFalsy();
+    vi.spyOn(storage, "saveLimits").mockImplementationOnce(() => {
+      vi.spyOn(storage, "load").mockImplementation(() => {
+        throw new UnreadableSpendPolicyError("EIO");
+      });
+    });
+
+    const res = run(["limit", "daily", "clear"]);
+
+    expect(res.isError).toBe(true);
+    expect(res.text).not.toMatch(/now unset/);
+    expect(live.check(1).allowed).toBe(false);
   });
 
   it("refuses a stale instance's write before it can drop a sibling key, and adopts what landed", () => {
