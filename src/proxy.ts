@@ -9248,7 +9248,12 @@ async function proxyRequest(
 
     // --- Optimistic balance deduction after successful response ---
     if (estimatedCostMicros !== undefined) {
-      balanceMonitor.deductEstimated(estimatedCostMicros);
+      if (catalog.freeIds.has(resolveModelAlias(actualModelUsed))) {
+        // The estimate is for a paid model that failed, so re-read the balance.
+        balanceMonitor.invalidate();
+      } else {
+        balanceMonitor.deductEstimated(estimatedCostMicros);
+      }
     }
 
     // Mark request as completed (for client disconnect cleanup)
