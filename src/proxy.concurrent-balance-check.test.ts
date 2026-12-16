@@ -131,7 +131,7 @@ describe("concurrent requests against one wallet balance", () => {
       signal: AbortSignal.timeout(15_000),
     });
 
-  it("sends only as many to the paid model as the balance covers, and returns the hold after", async () => {
+  it("sends only as many to the paid model as the balance covers, returns the hold after, and does not reuse the free answer", async () => {
     const first = send("first");
     await firstPaidSeen;
 
@@ -147,11 +147,10 @@ describe("concurrent requests against one wallet balance", () => {
     // Both are done, so nothing is held any more.
     monitor.invalidate();
     expect((await monitor.checkSufficient(balanceMicros)).sufficient).toBe(true);
-  });
 
-  it("does not serve the free answer to the same paid request once the balance covers it", async () => {
-    // Same request as the downgraded one. The differing `user` field keeps it
-    // out of the 30s retry cache but not out of the response cache.
+    // The free answer to the second request is not served again once the
+    // balance covers it. The differing `user` field keeps the resend out of
+    // the 30s retry cache but not out of the response cache.
     monitor.invalidate();
     const again = await fetch(`${proxy.baseUrl}/v1/chat/completions`, {
       method: "POST",
