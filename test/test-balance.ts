@@ -249,8 +249,9 @@ async function main() {
     (monitor as any).cachedAt = Date.now();
 
     monitor.deductEstimated(1_000_000n); // try to deduct $1.00
-    // Should not deduct if balance < amount
-    assertEqual((monitor as any).cachedBalance, 500_000n, "Should not deduct if insufficient");
+    // More than the cache holds: drop the cache so the next check re-reads
+    assertEqual((monitor as any).cachedBalance, null, "Cache should be null if insufficient");
+    assertEqual((monitor as any).cachedAt, 0, "Cache timestamp should be 0 if insufficient");
   });
 
   await test("invalidate clears cache", () => {

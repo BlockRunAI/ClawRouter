@@ -159,4 +159,41 @@ describe("BalanceMonitor on Arc", () => {
     expect(cached.balance).toBe(400_000n);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
+
+  it("re-reads after a payment larger than the cached balance", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ balance: "1000000" }))
+      .mockResolvedValueOnce(jsonResponse({ balance: "200000" }));
+    const monitor = new BalanceMonitor(ADDRESS, "arc", fetchImpl as typeof fetch);
+    await monitor.checkBalance();
+
+    // Two payments checked against the same $1.00 reading.
+    monitor.deductEstimated(600_000n);
+    monitor.deductEstimated(600_000n);
+
+    expect((await monitor.checkBalance()).balance).toBe(200_000n);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let a read that started before a payment overwrite its deduction", async () => {
+    const resolvers: Array<(res: Response) => void> = [];
+    const fetchImpl = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const monitor = new BalanceMonitor(ADDRESS, "arc", fetchImpl as typeof fetch);
+
+    const before = monitor.checkBalance();
+    monitor.deductEstimated(300_000n); // a payment settles while the read is out
+    resolvers[0]!(jsonResponse({ balance: "1000000" }));
+    await before;
+
+    const next = monitor.checkBalance();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    resolvers[1]!(jsonResponse({ balance: "700000" }));
+    expect((await next).balance).toBe(700_000n);
+  });
 });
