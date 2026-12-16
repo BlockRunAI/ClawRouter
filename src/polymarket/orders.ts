@@ -337,14 +337,26 @@ export async function executeTrade(
       isError: true,
     };
   }
-  // Same class on the limit path, rejected before any network call. A negative
-  // or NaN size makes notional (price * size) negative or NaN, which walks
-  // through both the per-order and session caps. The later `minSize` check
-  // cannot catch it: `book.min_order_size` is often absent, so
-  // `parseFloat(undefined || "0")` is 0 and `minSize > 0` short-circuits.
-  if (isLimit && input.size !== undefined && !(Number.isFinite(input.size) && input.size > 0)) {
+  // Same class on limit orders and market sells, rejected before any network
+  // call. A negative or NaN size makes notional (price * size, or size * best
+  // bid) negative or NaN, which walks through both the per-order and session
+  // caps. The later `minSize` check cannot catch it: `book.min_order_size` is
+  // often absent, so `parseFloat(undefined || "0")` is 0 and `minSize > 0`
+  // short-circuits. A NaN price does the same: roundToTick returns NaN and the
+  // range check below is false for NaN.
+  if (
+    (isLimit || input.action === "sell") &&
+    input.size !== undefined &&
+    !(Number.isFinite(input.size) && input.size > 0)
+  ) {
     return {
       text: `size must be a positive number of shares, got ${input.size}.`,
+      isError: true,
+    };
+  }
+  if (input.price !== undefined && !(Number.isFinite(input.price) && input.price > 0)) {
+    return {
+      text: `price must be a positive number, got ${input.price}.`,
       isError: true,
     };
   }
@@ -424,6 +436,14 @@ export async function executeTrade(
       if (isLimit && minSize > 0 && (size as number) < minSize) {
         return {
           text: `Size ${size} is below this market's minimum order size of ${minSize} shares.`,
+          isError: true,
+        };
+      }
+
+      // Backstop: a NaN or negative notional would pass both caps below.
+      if (!(Number.isFinite(notional) && notional > 0)) {
+        return {
+          text: `Order notional must be a positive dollar amount, got ${notional}.`,
           isError: true,
         };
       }
