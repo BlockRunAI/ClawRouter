@@ -136,6 +136,27 @@ describe("withSpendPolicy on the API-key rail", () => {
     expect(c.checkAmount(4.9).allowed).toBe(true);
   });
 
+  it("holds the budget of a call for as long as it runs", async () => {
+    let now = 1_000_000;
+    const c = new SpendControl({ storage: new InMemorySpendControlStorage(), now: () => now });
+    c.setLimit("hourly", 1);
+    let respond!: (response: Response) => void;
+    const inner = vi.fn(() => new Promise<Response>((resolve) => (respond = resolve)));
+    const slow = withSpendPolicy(inner, c, publishOnce(0.8))("https://api.blockrun.ai/v1/chat/x");
+
+    // A reasoning call may take 180s; it still counts against a second call.
+    now += 180_000;
+    const second = vi.fn(async () => ok());
+    await expect(
+      withSpendPolicy(second, c, publishOnce(0.8))("https://api.blockrun.ai/v1/chat/x"),
+    ).rejects.toThrow(/Hourly limit exceeded/);
+    expect(second).not.toHaveBeenCalled();
+
+    respond(ok());
+    await slow;
+    expect(c.getStatus().spending.hourly).toBeCloseTo(0.8, 6);
+  });
+
   it("bills an async media job once, not once per poll", async () => {
     // Submit returns 202 + poll_url and the completing poll carries the settled
     // charge. Both go through payFetch. Only the submit published an estimate,

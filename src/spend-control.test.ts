@@ -904,7 +904,7 @@ describe("x402 onBeforePaymentCreation spend policy", () => {
       expect(signer.calls).toBe(1);
     });
 
-    it("gives polls no exemption from a submit whose reservation expired", async () => {
+    it("counts a submit whose signer outlives its reservation", async () => {
       let now = 1_000_000;
       const control = new SpendControl({
         storage: new InMemorySpendControlStorage(),
@@ -915,7 +915,7 @@ describe("x402 onBeforePaymentCreation spend policy", () => {
       const client = new x402Client().setSpendControls(false);
       registerSpendPolicyHook(client, control, { jobScope: () => scope });
       // The signer outlives the reservation, and another payment's window read
-      // expires it, so the signature settles nothing.
+      // expires it. The signature still happened, so it is recorded.
       client.register(CAIP2_BASE, {
         scheme: "exact",
         async createPaymentPayload() {
@@ -925,8 +925,9 @@ describe("x402 onBeforePaymentCreation spend policy", () => {
         },
       });
       await payment(client, "10000", payee);
-      expect(control.getHistory()).toHaveLength(0);
-      expect(scope.countedTerms).toBeUndefined();
+      expect(control.getSpending("hourly")).toBe(0.01);
+      expect(control.getHistory()).toHaveLength(1);
+      expect(scope.countedTerms?.amountMicros).toBe(10000n);
     });
 
     it("clears the terms when a later uncounted signature replaces the submit", async () => {
