@@ -231,8 +231,17 @@ export class BalanceMonitor {
    * @param amountMicros - Amount to deduct in USDC smallest unit
    */
   deductEstimated(amountMicros: bigint): void {
+    // A read that started before this payment would write the older balance
+    // back over the deduction, so it may not fill the cache.
+    this.cacheEpoch++;
+    this.inflightFetch = null;
     if (this.cachedBalance !== null && this.cachedBalance >= amountMicros) {
       this.cachedBalance -= amountMicros;
+    } else {
+      // More than the cache holds (an estimate above what was checked, or two
+      // payments against one reading): re-read rather than keep the old figure.
+      this.cachedBalance = null;
+      this.cachedAt = 0;
     }
   }
 

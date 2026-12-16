@@ -2874,6 +2874,29 @@ function estimateForwardedModel(
   );
 }
 
+/** Parse and price a /v1/messages body. The estimate is undefined when there is no local price. */
+function priceMessagesRequest(
+  body: Buffer,
+  catalog: { models: ModelCatalogView["models"]; isFree: (model: string) => boolean },
+): { parsed: Record<string, unknown>; isFree: boolean; estimate: bigint | undefined } {
+  let parsed: Record<string, unknown> = {};
+  try {
+    const value: unknown = JSON.parse(body.toString());
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      parsed = value as Record<string, unknown>;
+    }
+  } catch {
+    // The gateway answers a malformed body. Its price stays unknown here.
+  }
+  const model = typeof parsed.model === "string" ? parsed.model : undefined;
+  if (model !== undefined && catalog.isFree(model)) return { parsed, isFree: true, estimate: 0n };
+  const estimate =
+    model === undefined
+      ? undefined
+      : estimateForwardedModel(model, body.length, resolveMaxTokens(parsed), catalog.models);
+  return { parsed, isFree: false, estimate };
+}
+
 /**
  * A positive cap on /v1/messages. That route forwards the body as sent, so it can't
  * downgrade: every paid call follows the chat path's rule for a pinned model, and a
@@ -2895,15 +2918,7 @@ function capMessagesRequest(
     isFree: (model: string) => boolean;
   },
 ): { recordSuccess: () => void } {
-  let parsed: Record<string, unknown> = {};
-  try {
-    const value: unknown = JSON.parse(body.toString());
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      parsed = value as Record<string, unknown>;
-    }
-  } catch {
-    // The gateway answers a malformed body. Its price stays unknown here.
-  }
+  const { parsed, isFree, estimate } = priceMessagesRequest(body, cap);
   const messages = Array.isArray(parsed.messages)
     ? parsed.messages.filter(
         (m): m is { role: string; content: unknown } =>
@@ -2922,16 +2937,10 @@ function capMessagesRequest(
     return spend;
   };
 
-  const model = typeof parsed.model === "string" ? parsed.model : undefined;
-  if (model !== undefined && cap.isFree(model)) {
+  if (isFree) {
     track();
     return { recordSuccess: () => {} };
   }
-
-  const estimate =
-    model === undefined
-      ? undefined
-      : estimateForwardedModel(model, body.length, resolveMaxTokens(parsed), cap.models);
 
   let spend: SessionSpend;
   if (cap.mode === "strict") {
@@ -3110,6 +3119,7 @@ async function proxyPaidApiRequest(
   accountPassthrough = false,
   authMode: AuthMode = "wallet",
   capRequest?: (body: Buffer) => { recordSuccess: () => void },
+  estimateMicros?: (body: Buffer) => bigint | undefined,
 ): Promise<void> {
   const startTime = Date.now();
   const upstreamUrl = `${apiBase}${req.url}`;
@@ -3169,8 +3179,9 @@ async function proxyPaidApiRequest(
   }
 
   // Billable, but ClawRouter has no local price for partner endpoints — publish
-  // 0 and let the gateway's settled charge feed the windows.
-  publishDispatchCost(0);
+  // 0 and let the gateway's settled charge feed the windows. /v1/messages settles
+  // after the response, so it publishes an estimate like the chat path.
+  publishDispatchCost(microsToUsd(estimateMicros?.(body) ?? 0n));
   const upstream = await payFetch(upstreamUrl, {
     method: req.method ?? "POST",
     headers,
@@ -5139,9 +5150,26 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
                     isFree: isFreeForCap,
                   })
               : undefined,
+            isMessages
+              ? (body) =>
+                  priceMessagesRequest(body, {
+                    models: catalog.current().models,
+                    isFree: isFreeForCap,
+                  }).estimate
+              : undefined,
           );
         } catch (err) {
           if (refuseOverCostCap(res, err)) return;
+          if (err instanceof SpendPolicyError && !res.headersSent) {
+            // A local refusal, answered like the chat path: 403, not an upstream 502.
+            res.writeHead(403, { "Content-Type": "application/json" });
+            res.end(
+              JSON.stringify({
+                error: { message: err.message, type: "spend_policy_denied", status: 403 },
+              }),
+            );
+            return;
+          }
           const clientGone = isClientAbortError(err, res);
           if (!clientGone) options.onError?.(err instanceof Error ? err : new Error(String(err)));
           if (clientGone) {
@@ -9255,7 +9283,12 @@ async function proxyRequest(
 
     // --- Optimistic balance deduction after successful response ---
     if (estimatedCostMicros !== undefined) {
-      balanceMonitor.deductEstimated(estimatedCostMicros);
+      if (catalog.freeIds.has(resolveModelAlias(actualModelUsed))) {
+        // The estimate is for a paid model that failed, so re-read the balance.
+        balanceMonitor.invalidate();
+      } else {
+        balanceMonitor.deductEstimated(estimatedCostMicros);
+      }
     }
 
     // Mark request as completed (for client disconnect cleanup)

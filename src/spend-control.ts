@@ -586,6 +586,19 @@ export class SpendControl {
     this.limitsDirty = false;
   }
 
+  /**
+   * Take on the limits `fresh` just read from storage, refusal state included,
+   * without reading storage again. A write that did not land uses this to put
+   * the live limits back to what spending.json holds: a second read could
+   * fail, and reloadLimits() would then keep the unsaved change in force.
+   */
+  adoptLimitsFrom(fresh: SpendControl): void {
+    this.policyFileBroken = fresh.policyFileBroken;
+    this.limits = cloneLimits(fresh.limits);
+    this.diskLimits = cloneLimits(fresh.diskLimits);
+    this.limitsDirty = false;
+  }
+
   check(
     estimatedCost: number,
     counterparty?: CounterpartyInfo,
@@ -814,13 +827,18 @@ export class SpendControl {
    * signer permanently consume budget. They expire on their own so a caller
    * that never settles or releases (process killed mid-payment, a transport
    * that hangs past the payment timeout) cannot wedge the window shut.
+   *
+   * `untilReleased` is for a caller that settles or releases on every path out
+   * of the call it holds for. Its hold lasts as long as that call, however
+   * long it runs, instead of lapsing while the call is still out.
    */
-  reserve(amount: number): string {
+  reserve(amount: number, opts?: { untilReleased?: boolean }): string {
     if (!Number.isFinite(amount) || amount < 0) {
       throw new Error("Reservation amount must be a non-negative finite number");
     }
     const id = `${this.now()}-${(this.reservationSeq += 1)}`;
-    this.pending.set(id, { amount, expiresAt: this.now() + RESERVATION_TTL_MS });
+    const expiresAt = opts?.untilReleased ? Infinity : this.now() + RESERVATION_TTL_MS;
+    this.pending.set(id, { amount, expiresAt });
     return id;
   }
 
@@ -1176,6 +1194,7 @@ export type QuotedRequirements = {
 export function assertSpendPolicyAllows(
   control: SpendControl,
   selected: QuotedRequirements,
+  opts?: { untilReleased?: boolean },
 ): string | undefined {
   const quoted = parseQuotedAmountUsd(selected);
   if (quoted === undefined && control.hasAmountLimits()) {
@@ -1204,7 +1223,7 @@ export function assertSpendPolicyAllows(
   }
   // Reserve synchronously — no await between check() and reserve() — so two
   // concurrent payments cannot both clear the same remaining budget.
-  return control.reserve(estimatedCost);
+  return control.reserve(estimatedCost, opts);
 }
 
 /**
@@ -1344,13 +1363,22 @@ export function registerSpendPolicyHook(
     const entry = pending.get(key);
     if (entry === undefined) return;
     pending.delete(key);
-    const counted =
+    let counted =
       entry.reservationId !== undefined &&
       control.settleReservation(entry.reservationId, { action: "x402 payment" });
+    // A signer slower than the hold's lifetime still signed: its hold lapsed,
+    // so there was nothing to settle. Record the quoted amount directly.
+    if (entry.reservationId !== undefined && !counted) {
+      const usd = parseQuotedAmountUsd(ctx.selectedRequirements as unknown as QuotedRequirements);
+      if (usd !== undefined) {
+        control.record(usd, { action: "x402 payment" });
+        counted = true;
+      }
+    }
     // Only a signature the windows really counted can cover its job's polls.
-    // One that was not (no aggregate window when it signed, or its reservation
-    // expired before it did) clears the terms, so neither it nor an earlier
-    // submit lends polls an exemption nothing paid for.
+    // One that was not (no aggregate window when it signed) clears the terms,
+    // so neither it nor an earlier submit lends polls an exemption nothing
+    // paid for.
     if (entry.scope) entry.scope.countedTerms = counted ? entry.terms : undefined;
   });
 
@@ -1451,7 +1479,11 @@ export function withSpendPolicy(
 
     // Reserve synchronously — no await between checkAmount() and reserve() —
     // so two concurrent calls cannot both clear the same remaining budget.
-    const reservationId = control.hasAggregateLimits() ? control.reserve(estimate) : undefined;
+    // Held until the call returns: a reasoning model can run past the default
+    // hold, and a lapsed hold would let a second call spend the same budget.
+    const reservationId = control.hasAggregateLimits()
+      ? control.reserve(estimate, { untilReleased: true })
+      : undefined;
 
     let response: Response;
     try {

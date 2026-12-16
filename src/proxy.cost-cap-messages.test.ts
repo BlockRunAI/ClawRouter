@@ -248,6 +248,31 @@ describe("API-key rail", () => {
     expect(res.headers.get("x-clawrouter-budget-mode")).toBe("blocked");
     expect(billed).toHaveLength(1);
   });
+
+  it("counts the estimate against the spend windows with no maxCostPerRun set", async () => {
+    const body = request(PAID_MODEL);
+    const spendControl = new SpendControl({ storage: new InMemorySpendControlStorage() });
+    spendControl.setLimit("daily", estimateUsd(body) * 1.5);
+    const p = await startProxy({
+      apiBase: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+      port: 0,
+      skipBalanceCheck: true,
+      spendControl,
+      apiKey: "brk_live_test",
+    });
+    proxies.push(p);
+
+    expect((await send(p, body)).status).toBe(200);
+    expect(spendControl.getSpending("daily")).toBeCloseTo(estimateUsd(body), 6);
+
+    const res = await send(p, body);
+    expect(res.status).toBe(403);
+    const refusal = (await res.json()) as { error: { type: string; message: string } };
+    expect(refusal.error.type).toBe("spend_policy_denied");
+    expect(refusal.error.message).toContain("Daily limit exceeded");
+    expect((await send(p, request(FREE_UPSTREAM))).status).toBe(200);
+    expect(billed).toEqual(["/v1/messages"]);
+  });
 });
 
 describe.each([
