@@ -7,7 +7,7 @@
 
 import { createHash } from "node:crypto";
 
-import { TIMESTAMP_PATTERN, stripLeadingTextBlockTimestamp } from "./timestamp-strip.js";
+import { hashCanonicalForDedup } from "./canonical-hash.js";
 
 export type CachedResponse = {
   status: number;
@@ -23,58 +23,6 @@ type InflightEntry = {
 const DEFAULT_TTL_MS = 30_000; // 30 seconds
 const MAX_BODY_SIZE = 1_048_576; // 1MB
 
-/**
- * Canonicalize JSON by sorting object keys recursively.
- * Ensures identical logical content produces identical string regardless of field order.
- */
-function canonicalize(obj: unknown): unknown {
-  if (obj === null || typeof obj !== "object") {
-    return obj;
-  }
-  if (Array.isArray(obj)) {
-    return obj.map(canonicalize);
-  }
-  const sorted: Record<string, unknown> = {};
-  for (const key of Object.keys(obj).sort()) {
-    sorted[key] = canonicalize((obj as Record<string, unknown>)[key]);
-  }
-  return sorted;
-}
-
-/**
- * Strip OpenClaw-injected timestamps from message content.
- * Format: [DAY YYYY-MM-DD HH:MM TZ] at the start of messages.
- * Example: [SUN 2026-02-07 13:30 PST] Hello world
- *
- * This ensures requests with different timestamps but same content hash identically.
- */
-function stripTimestamps(obj: unknown): unknown {
-  if (obj === null || typeof obj !== "object") {
-    return obj;
-  }
-  if (Array.isArray(obj)) {
-    return obj.map(stripTimestamps);
-  }
-  const result: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
-    if (key === "content" && typeof value === "string") {
-      // Strip timestamp prefix from plain-string message content
-      result[key] = value.replace(TIMESTAMP_PATTERN, "");
-    } else if (key === "content" && Array.isArray(value)) {
-      // Anthropic-style content blocks (e.g. [{type: "text", text: "..."}, {type: "image_url", ...}]).
-      // OpenClaw injects its timestamp into the FIRST text block only — the plain-string
-      // branch above never fires for these, so without this the injected timestamp stays
-      // in the hash input and breaks dedup on every retry of a multimodal message.
-      // Later text blocks are user data; a bracketed timestamp there must be preserved
-      // so genuinely different requests keep different keys.
-      result[key] = stripLeadingTextBlockTimestamp(value.map(stripTimestamps));
-    } else {
-      result[key] = stripTimestamps(value);
-    }
-  }
-  return result;
-}
-
 export class RequestDeduplicator {
   private inflight = new Map<string, InflightEntry>();
   private completed = new Map<string, CachedResponse>();
@@ -89,16 +37,13 @@ export class RequestDeduplicator {
     // Canonicalize JSON to ensure consistent hashing regardless of field order.
     // Also strip OpenClaw-injected timestamps so retries with different timestamps
     // still match the same dedup key.
-    let content = body;
     try {
       const parsed = JSON.parse(body.toString());
-      const stripped = stripTimestamps(parsed);
-      const canonical = canonicalize(stripped);
-      content = Buffer.from(JSON.stringify(canonical));
+      return hashCanonicalForDedup(parsed);
     } catch {
       // Not valid JSON, use raw bytes
+      return createHash("sha256").update(body).digest("hex").slice(0, 16);
     }
-    return createHash("sha256").update(content).digest("hex").slice(0, 16);
   }
 
   /** Check if a response is cached for this key. */

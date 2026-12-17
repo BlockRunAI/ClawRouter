@@ -124,6 +124,7 @@ import { logUsage, type UsageEntry } from "./logger.js";
 import { getStats, clearStats, resolveStatsDays } from "./stats.js";
 import { RequestDeduplicator } from "./dedup.js";
 import { ResponseCache, type ResponseCacheConfig } from "./response-cache.js";
+import { computeSharedRequestKeys } from "./canonical-hash.js";
 import { BalanceMonitor, ApiKeyBalanceMonitor } from "./balance.js";
 import type { SolanaBalanceMonitor } from "./solana-balance.js";
 
@@ -1239,48 +1240,49 @@ function sanitizeToolIds(messages: ChatMessage[]): ChatMessage[] {
   const sanitized = messages.map((msg) => {
     const typedMsg = msg as MessageWithTools;
     let msgChanged = false;
-    let newMsg = { ...msg } as MessageWithTools;
+    let newMsg: MessageWithTools | undefined;
 
     // Sanitize tool_calls[].id in assistant messages
     if (typedMsg.tool_calls && Array.isArray(typedMsg.tool_calls)) {
+      let toolCallsChanged = false;
       const newToolCalls = typedMsg.tool_calls.map((tc) => {
         if (tc.id && typeof tc.id === "string") {
-          const sanitized = sanitizeToolId(tc.id);
-          if (sanitized !== tc.id) {
-            msgChanged = true;
-            return { ...tc, id: sanitized };
+          const sanitizedId = sanitizeToolId(tc.id);
+          if (sanitizedId !== tc.id) {
+            toolCallsChanged = true;
+            return { ...tc, id: sanitizedId };
           }
         }
         return tc;
       });
-      if (msgChanged) {
-        newMsg = { ...newMsg, tool_calls: newToolCalls };
+      if (toolCallsChanged) {
+        msgChanged = true;
+        newMsg = { ...(newMsg ?? typedMsg), tool_calls: newToolCalls };
       }
     }
 
     // Sanitize tool_call_id in tool messages
     if (typedMsg.tool_call_id && typeof typedMsg.tool_call_id === "string") {
-      const sanitized = sanitizeToolId(typedMsg.tool_call_id);
-      if (sanitized !== typedMsg.tool_call_id) {
+      const sanitizedId = sanitizeToolId(typedMsg.tool_call_id);
+      if (sanitizedId !== typedMsg.tool_call_id) {
         msgChanged = true;
-        newMsg = { ...newMsg, tool_call_id: sanitized };
+        newMsg = { ...(newMsg ?? typedMsg), tool_call_id: sanitizedId };
       }
     }
 
     // Sanitize content blocks if content is an array (Anthropic-style content)
     if (Array.isArray(typedMsg.content)) {
+      let contentChanged = false;
       const newContent = (typedMsg.content as ContentBlock[]).map((block) => {
         if (!block || typeof block !== "object") return block;
 
-        let blockChanged = false;
-        let newBlock = { ...block };
+        let newBlock: ContentBlock | undefined;
 
         // tool_use blocks have "id"
         if (block.type === "tool_use" && block.id && typeof block.id === "string") {
-          const sanitized = sanitizeToolId(block.id);
-          if (sanitized !== block.id) {
-            blockChanged = true;
-            newBlock = { ...newBlock, id: sanitized };
+          const sanitizedId = sanitizeToolId(block.id);
+          if (sanitizedId !== block.id) {
+            newBlock = { ...block, id: sanitizedId };
           }
         }
 
@@ -1290,28 +1292,28 @@ function sanitizeToolIds(messages: ChatMessage[]): ChatMessage[] {
           block.tool_use_id &&
           typeof block.tool_use_id === "string"
         ) {
-          const sanitized = sanitizeToolId(block.tool_use_id);
-          if (sanitized !== block.tool_use_id) {
-            blockChanged = true;
-            newBlock = { ...newBlock, tool_use_id: sanitized };
+          const sanitizedId = sanitizeToolId(block.tool_use_id);
+          if (sanitizedId !== block.tool_use_id) {
+            newBlock = { ...(newBlock ?? block), tool_use_id: sanitizedId };
           }
         }
 
-        if (blockChanged) {
-          msgChanged = true;
+        if (newBlock) {
+          contentChanged = true;
           return newBlock;
         }
         return block;
       });
 
-      if (msgChanged) {
-        newMsg = { ...newMsg, content: newContent };
+      if (contentChanged) {
+        msgChanged = true;
+        newMsg = { ...(newMsg ?? typedMsg), content: newContent };
       }
     }
 
     if (msgChanged) {
       hasChanges = true;
-      return newMsg;
+      return newMsg!;
     }
     return msg;
   });
@@ -1447,16 +1449,13 @@ export function normalizeMessagesForThinking(
  * model name, and strips any remaining "blockrun/" prefix so the upstream LLM
  * never sees "blockrun" as an identity to adopt.
  */
+const DEBRAND_PROFILE_PATTERN = /\bblockrun\/(auto|free|eco|premium)\b/gi;
+const DEBRAND_PREFIX_PATTERN = /\bblockrun\/(?=[a-z])/gi;
+
 export function debrandSystemMessages(
   messages: ChatMessage[],
   resolvedModel: string,
 ): ChatMessage[] {
-  // Routing profile names that get replaced with the actual model
-  const PROFILE_NAMES = ["auto", "free", "eco", "premium"];
-  const profilePattern = new RegExp(`\\bblockrun/(${PROFILE_NAMES.join("|")})\\b`, "gi");
-  // Also handle "blockrun/<provider>/<model>" → "<provider>/<model>"
-  const prefixPattern = /\bblockrun\/(?=[a-z])/gi;
-
   let hasChanges = false;
   const result = messages.map((msg) => {
     if (msg.role !== "system" || typeof msg.content !== "string") return msg;
@@ -1464,10 +1463,10 @@ export function debrandSystemMessages(
     let content = msg.content;
 
     // Replace routing profiles (blockrun/auto etc.) with resolved model
-    const afterProfiles = content.replace(profilePattern, resolvedModel);
+    const afterProfiles = content.replace(DEBRAND_PROFILE_PATTERN, resolvedModel);
 
     // Replace remaining blockrun/ prefix (e.g. blockrun/openai/gpt-4o → openai/gpt-4o)
-    const afterPrefix = afterProfiles.replace(prefixPattern, "");
+    const afterPrefix = afterProfiles.replace(DEBRAND_PREFIX_PATTERN, "");
 
     if (afterPrefix !== content) {
       hasChanges = true;
@@ -5711,6 +5710,8 @@ async function tryModelRequest(
   // trigger a fallback (see detectDegradedSuccessResponse).
   paid: boolean,
   catalogReasoning = false,
+  parsedBody?: Record<string, unknown>,
+  bodySerializedFromParsed = false,
 ): Promise<ModelRequestResult> {
   const store = paymentStore.getStore();
   if (store) {
@@ -5723,8 +5724,13 @@ async function tryModelRequest(
   // Update model in body and normalize messages
   let requestBody = body;
   try {
-    const parsed = JSON.parse(body.toString()) as Record<string, unknown>;
-    parsed.model = toUpstreamModelId(modelId);
+    const parsed = parsedBody
+      ? { ...parsedBody }
+      : (JSON.parse(body.toString()) as Record<string, unknown>);
+    const origModel = parsed.model;
+    const origMessages = parsed.messages;
+    const upstreamModel = toUpstreamModelId(modelId);
+    parsed.model = upstreamModel;
 
     // Normalize message roles (e.g., "developer" -> "system")
     if (Array.isArray(parsed.messages)) {
@@ -5765,7 +5771,16 @@ async function tryModelRequest(
       parsed.messages = normalizeMessagesForThinking(parsed.messages as ExtendedChatMessage[]);
     }
 
-    requestBody = Buffer.from(JSON.stringify(parsed));
+    if (
+      parsedBody &&
+      bodySerializedFromParsed &&
+      origModel === upstreamModel &&
+      parsed.messages === origMessages
+    ) {
+      requestBody = body;
+    } else {
+      requestBody = Buffer.from(JSON.stringify(parsed));
+    }
   } catch {
     // If body isn't valid JSON, use as-is
   }
@@ -6036,6 +6051,10 @@ async function proxyRequest(
   const sessionId = getSessionId(req.headers as Record<string, string | string[] | undefined>);
   // Full session ID (header + content-derived) — populated once messages are parsed
   let effectiveSessionId: string | undefined = sessionId;
+  // Retain the parsed plain-object body across compression, cache/dedup keying,
+  // and upstream attempt preparation to avoid re-parsing the full request JSON.
+  let parsedRequestObj: Record<string, unknown> | undefined;
+  let bodySerializedFromParsed = false;
 
   if (isChatCompletion && body.length > 0) {
     try {
@@ -7119,6 +7138,10 @@ async function proxyRequest(
           parsed.model = toUpstreamModelId(parsed.model);
         }
         body = Buffer.from(JSON.stringify(parsed));
+        bodySerializedFromParsed = true;
+      }
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        parsedRequestObj = parsed;
       }
     } catch (err) {
       // Log routing errors so they're not silently swallowed
@@ -7141,8 +7164,8 @@ async function proxyRequest(
         `[ClawRouter] Request size ${requestSizeKB}KB exceeds threshold ${compressionThreshold}KB, applying compression...`,
       );
 
-      // Parse messages for compression
-      const parsed = JSON.parse(body.toString()) as {
+      // Parse messages for compression (reuse parsed object when already available)
+      const parsed = (parsedRequestObj ?? JSON.parse(body.toString())) as {
         messages?: NormalizedMessage[];
         [key: string]: unknown;
       };
@@ -7175,9 +7198,11 @@ async function proxyRequest(
           `[ClawRouter] Compressed ${requestSizeKB}KB → ${compressedSizeKB}KB (${savings}% reduction)`,
         );
 
-        // Update request body with compressed messages
-        parsed.messages = compressionResult.messages;
-        body = Buffer.from(JSON.stringify(parsed));
+        // Update request body with compressed messages (serialize before mutating parsedRequestObj)
+        const nextParsed = { ...parsed, messages: compressionResult.messages };
+        body = Buffer.from(JSON.stringify(nextParsed));
+        parsedRequestObj = nextParsed;
+        bodySerializedFromParsed = true;
       }
     } catch (err) {
       // Compression failed - continue with original request
@@ -7192,12 +7217,26 @@ async function proxyRequest(
   // rewritten to stream:false for the upstream call (same reason as dedupKey
   // below), so SSE and JSON responses would otherwise share a cache slot and
   // the first caller's response shape would be served to the second.
-  const cacheKey = `${isStreaming ? "sse" : "json"}:${ResponseCache.generateKey(body)}`;
+  const streamPrefix = isStreaming ? "sse" : "json";
   const reqHeaders: Record<string, string> = {};
   for (const [key, value] of Object.entries(req.headers)) {
     if (typeof value === "string") reqHeaders[key] = value;
   }
-  if (responseCache.shouldCache(body, reqHeaders)) {
+  const canCache = parsedRequestObj
+    ? responseCache.shouldCacheParsed(parsedRequestObj, reqHeaders)
+    : responseCache.shouldCache(body, reqHeaders);
+  let sharedKeys: ReturnType<typeof computeSharedRequestKeys> | undefined;
+  if (parsedRequestObj) {
+    try {
+      sharedKeys = computeSharedRequestKeys(parsedRequestObj, canCache);
+    } catch {
+      sharedKeys = undefined;
+    }
+  }
+  const cacheKey = canCache
+    ? `${streamPrefix}:${sharedKeys?.cacheKey ?? ResponseCache.generateKey(body)}`
+    : "";
+  if (canCache) {
     const cachedResponse = responseCache.get(cacheKey);
     if (cachedResponse) {
       console.log(`[ClawRouter] Cache HIT for ${cachedResponse.model} (saved API call)`);
@@ -7213,7 +7252,17 @@ async function proxyRequest(
   // a streaming and non-streaming request with otherwise-identical bodies would
   // otherwise collide and serve each other's responses (JSON body to an SSE
   // caller, or vice versa).
-  const dedupKey = `${isStreaming ? "sse" : "json"}:${RequestDeduplicator.hash(body)}`;
+  let rawDedupHash: string;
+  if (sharedKeys) {
+    try {
+      rawDedupHash = sharedKeys.getDedupKey();
+    } catch {
+      rawDedupHash = RequestDeduplicator.hash(body);
+    }
+  } else {
+    rawDedupHash = RequestDeduplicator.hash(body);
+  }
+  const dedupKey = `${streamPrefix}:${rawDedupHash}`;
 
   // Check dedup cache (catches retries within 30s)
   const cached = deduplicator.getCached(dedupKey);
@@ -7339,9 +7388,15 @@ async function proxyRequest(
         isFreeModel = true; // keep in sync — budget logic gates on !isFreeModel
         estimatedCostMicros = undefined;
         // Update the body with new model (map free/ → nvidia/ for upstream)
-        const parsed = JSON.parse(body.toString()) as Record<string, unknown>;
-        parsed.model = toUpstreamModelId(freeFallback);
-        body = Buffer.from(JSON.stringify(parsed));
+        if (parsedRequestObj) {
+          parsedRequestObj.model = toUpstreamModelId(freeFallback);
+          body = Buffer.from(JSON.stringify(parsedRequestObj));
+          bodySerializedFromParsed = true;
+        } else {
+          const parsed = JSON.parse(body.toString()) as Record<string, unknown>;
+          parsed.model = toUpstreamModelId(freeFallback);
+          body = Buffer.from(JSON.stringify(parsed));
+        }
 
         // Build fund instruction — include wallet address so user knows where to send
         const walletAddr = sufficiency.info.walletAddress;
@@ -8108,6 +8163,8 @@ async function proxyRequest(
         combinedSignal,
         !isFreeAttempt(tryModel),
         modelsById.get(tryModel)?.reasoning,
+        parsedRequestObj,
+        bodySerializedFromParsed,
       );
       clearTimeout(modelTimeoutId);
 
@@ -8293,6 +8350,8 @@ async function proxyRequest(
             retrySignal,
             !isFreeAttempt(tryModel),
             modelsById.get(tryModel)?.reasoning,
+            parsedRequestObj,
+            bodySerializedFromParsed,
           );
           clearTimeout(retryTimeoutId);
           recordAttempt(
@@ -8398,6 +8457,8 @@ async function proxyRequest(
                 retrySignal,
                 !isFreeAttempt(tryModel),
                 modelsById.get(tryModel)?.reasoning,
+                parsedRequestObj,
+                bodySerializedFromParsed,
               );
               clearTimeout(retryTimeoutId);
               recordAttempt(
@@ -9177,7 +9238,7 @@ async function proxyRequest(
       // cache with `Cache-Control: no-cache` must not have its response stored and
       // served to the next caller.
       // Nor an empty turn: asking again may get an answer.
-      if (upstream.status === 200 && !emptyTurn && responseCache.shouldCache(body, reqHeaders)) {
+      if (upstream.status === 200 && !emptyTurn && canCache) {
         responseCache.set(cacheKey, {
           body: responseBody,
           status: upstream.status,

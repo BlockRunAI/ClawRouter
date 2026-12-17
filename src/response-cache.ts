@@ -14,7 +14,7 @@
 
 import { createHash } from "node:crypto";
 
-import { TIMESTAMP_PATTERN, stripLeadingTextBlockTimestamp } from "./timestamp-strip.js";
+import { hashCanonicalForCache } from "./canonical-hash.js";
 
 export type CachedLLMResponse = {
   body: Buffer;
@@ -43,75 +43,33 @@ const DEFAULT_CONFIG: Required<ResponseCacheConfig> = {
   enabled: true,
 };
 
-/**
- * Canonicalize JSON by sorting object keys recursively.
- * Ensures identical logical content produces identical hash.
- */
-function canonicalize(obj: unknown): unknown {
-  if (obj === null || typeof obj !== "object") {
-    return obj;
-  }
-  if (Array.isArray(obj)) {
-    return obj.map(canonicalize);
-  }
-  const sorted: Record<string, unknown> = {};
-  for (const key of Object.keys(obj).sort()) {
-    sorted[key] = canonicalize((obj as Record<string, unknown>)[key]);
-  }
-  return sorted;
-}
+const NO_CACHE_HEADER_RE = /\bno-(?:cache|store)\b/i;
+// Any JSON object with a top-level `"cache"` or `"no_cache"` property must contain
+// either the literal ASCII sequence `cache"` or a `\uXXXX` unicode escape in the key.
+const CACHE_KEY_HINT_RE = /cache"|\\u/;
 
-/**
- * Strip fields that shouldn't affect cache key:
- * - timestamps injected by OpenClaw
- * - request IDs
- *
- * `stream` IS part of the key because it changes the stored response shape
- * (JSON body vs SSE text/event-stream). A stream:true and stream:false request
- * with otherwise-identical bodies produce different responses and must live in
- * separate cache slots — otherwise the first one's response is served to the
- * second, which breaks the client.
- */
-function normalizeForCache(obj: Record<string, unknown>): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
+type InternalCacheEntry = {
+  value: CachedLLMResponse;
+  seq: number;
+};
 
-  for (const [key, value] of Object.entries(obj)) {
-    // Skip fields that don't affect response content
-    if (["user", "request_id", "x-request-id"].includes(key)) {
-      continue;
-    }
+type ExpirationEntry = {
+  expiresAt: number;
+  key: string;
+  seq: number;
+};
 
-    if (key === "messages" && Array.isArray(value)) {
-      // Strip timestamps from message content
-      result[key] = value.map((msg: unknown) => {
-        if (typeof msg === "object" && msg !== null) {
-          const m = msg as Record<string, unknown>;
-          if (typeof m.content === "string") {
-            return { ...m, content: m.content.replace(TIMESTAMP_PATTERN, "") };
-          }
-          if (Array.isArray(m.content)) {
-            // Anthropic-style content blocks — the injected timestamp lives in the
-            // FIRST text block's `text` field. Without this, a retried multimodal
-            // message (vision, image attachments) gets a fresh injected timestamp
-            // each time and never hits the cache, so it's billed as a brand-new
-            // request. Later text blocks are user data and are left untouched so
-            // genuinely different requests keep different cache keys.
-            return { ...m, content: stripLeadingTextBlockTimestamp(m.content) };
-          }
-        }
-        return msg;
-      });
-    } else {
-      result[key] = value;
-    }
+function isEarlierExpiration(a: ExpirationEntry, b: ExpirationEntry): boolean {
+  if (a.expiresAt !== b.expiresAt) {
+    return a.expiresAt < b.expiresAt;
   }
-
-  return result;
+  return a.seq < b.seq;
 }
 
 export class ResponseCache {
-  private cache = new Map<string, CachedLLMResponse>();
-  private expirationHeap: Array<{ expiresAt: number; key: string }> = [];
+  private cache = new Map<string, InternalCacheEntry>();
+  private expirationHeap: ExpirationEntry[] = [];
+  private nextSeq = 0;
   private config: Required<ResponseCacheConfig>;
 
   // Stats for monitoring
@@ -134,17 +92,36 @@ export class ResponseCache {
    * Hashes: model + messages + temperature + max_tokens + other params
    */
   static generateKey(body: Buffer | string): string {
+    const raw = typeof body === "string" ? body : body.toString();
     try {
-      const parsed = JSON.parse(typeof body === "string" ? body : body.toString());
-      const normalized = normalizeForCache(parsed);
-      const canonical = canonicalize(normalized);
-      const keyContent = JSON.stringify(canonical);
-      return createHash("sha256").update(keyContent).digest("hex").slice(0, 32);
+      const parsed = JSON.parse(raw);
+      return hashCanonicalForCache(parsed);
     } catch {
       // Fallback: hash raw body
-      const content = typeof body === "string" ? body : body.toString();
-      return createHash("sha256").update(content).digest("hex").slice(0, 32);
+      return createHash("sha256").update(raw).digest("hex").slice(0, 32);
     }
+  }
+
+  /**
+   * Check if caching is enabled for an already-parsed request body.
+   * Respects cache control headers and request params without re-parsing JSON.
+   */
+  shouldCacheParsed(parsed: unknown, headers?: Record<string, string>): boolean {
+    if (!this.config.enabled) return false;
+
+    // Respect Cache-Control: no-cache and no-store. Directives are case-insensitive.
+    if (NO_CACHE_HEADER_RE.test(headers?.["cache-control"] ?? "")) {
+      return false;
+    }
+
+    if (parsed !== null && typeof parsed === "object") {
+      const obj = parsed as { cache?: unknown; no_cache?: unknown };
+      if (obj.cache === false || obj.no_cache === true) {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   /**
@@ -155,14 +132,25 @@ export class ResponseCache {
     if (!this.config.enabled) return false;
 
     // Respect Cache-Control: no-cache and no-store. Directives are case-insensitive.
-    if (/\bno-(?:cache|store)\b/i.test(headers?.["cache-control"] ?? "")) {
+    if (NO_CACHE_HEADER_RE.test(headers?.["cache-control"] ?? "")) {
       return false;
+    }
+
+    // Fast pre-scan: skip full JSON.parse when no `"cache"` / `"no_cache"` key
+    // (nor a `\uXXXX` unicode escape) can appear in the raw body.
+    const hintInput = typeof body === "string" ? body : body.toString("latin1");
+    if (!CACHE_KEY_HINT_RE.test(hintInput)) {
+      return true;
     }
 
     // Check for explicit cache disable in body
     try {
       const parsed = JSON.parse(typeof body === "string" ? body : body.toString());
-      if (parsed.cache === false || parsed.no_cache === true) {
+      if (
+        parsed !== null &&
+        typeof parsed === "object" &&
+        (parsed.cache === false || parsed.no_cache === true)
+      ) {
         return false;
       }
     } catch {
@@ -176,12 +164,13 @@ export class ResponseCache {
    * Get cached response if available and not expired.
    */
   get(key: string): CachedLLMResponse | undefined {
-    const entry = this.cache.get(key);
-    if (!entry) {
+    const slot = this.cache.get(key);
+    if (!slot) {
       this.stats.misses++;
       return undefined;
     }
 
+    const entry = slot.value;
     // Check expiration
     if (Date.now() > entry.expiresAt) {
       this.cache.delete(key);
@@ -226,8 +215,10 @@ export class ResponseCache {
     }
 
     const now = Date.now();
-    const ttl = ttlSeconds ?? this.config.defaultTTL;
+    const rawTtl = ttlSeconds ?? this.config.defaultTTL;
+    const ttl = Number.isNaN(rawTtl) ? this.config.defaultTTL : rawTtl;
     const expiresAt = now + ttl * 1000;
+    const seq = ++this.nextSeq;
 
     const entry: CachedLLMResponse = {
       ...response,
@@ -235,34 +226,104 @@ export class ResponseCache {
       expiresAt,
     };
 
-    this.cache.set(key, entry);
-    this.expirationHeap.push({ expiresAt, key });
+    this.cache.set(key, { value: entry, seq });
+    this.heapPush({ expiresAt, key, seq });
+
+    // Bound stale heap entries from repeated overwrites of existing keys
+    const compactThreshold = Math.max(this.config.maxSize * 4, 1024);
+    if (this.expirationHeap.length > compactThreshold) {
+      this.compactHeap();
+    }
+  }
+
+  private heapPush(entry: ExpirationEntry): void {
+    const heap = this.expirationHeap;
+    let i = heap.length;
+    heap.push(entry);
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (!isEarlierExpiration(entry, heap[parent])) break;
+      heap[i] = heap[parent];
+      i = parent;
+    }
+    heap[i] = entry;
+  }
+
+  private heapPop(): ExpirationEntry | undefined {
+    const heap = this.expirationHeap;
+    const len = heap.length;
+    if (len === 0) return undefined;
+    const top = heap[0];
+    const last = heap.pop()!;
+    if (len > 1) {
+      const n = len - 1;
+      const half = n >> 1;
+      let i = 0;
+      while (i < half) {
+        const left = (i << 1) + 1;
+        const right = left + 1;
+        let smallest = left;
+        if (right < n && isEarlierExpiration(heap[right], heap[left])) {
+          smallest = right;
+        }
+        if (!isEarlierExpiration(heap[smallest], last)) break;
+        heap[i] = heap[smallest];
+        i = smallest;
+      }
+      heap[i] = last;
+    }
+    return top;
+  }
+
+  /** Rebuild the min-heap from live cache entries in O(M) via Floyd heapify. */
+  private compactHeap(): void {
+    const heap: ExpirationEntry[] = [];
+    for (const [key, slot] of this.cache) {
+      heap.push({ expiresAt: slot.value.expiresAt, key, seq: slot.seq });
+    }
+    const n = heap.length;
+    for (let start = (n >> 1) - 1; start >= 0; start--) {
+      const item = heap[start];
+      let i = start;
+      const half = n >> 1;
+      while (i < half) {
+        const left = (i << 1) + 1;
+        const right = left + 1;
+        let smallest = left;
+        if (right < n && isEarlierExpiration(heap[right], heap[left])) {
+          smallest = right;
+        }
+        if (!isEarlierExpiration(heap[smallest], item)) break;
+        heap[i] = heap[smallest];
+        i = smallest;
+      }
+      heap[i] = item;
+    }
+    this.expirationHeap = heap;
   }
 
   /**
-   * Evict expired and oldest entries to make room.
+   * Evict expired and oldest entries to make room in O(log M) per eviction.
    */
   private evict(): void {
     const now = Date.now();
 
-    // First pass: remove expired entries
-    this.expirationHeap.sort((a, b) => a.expiresAt - b.expiresAt);
-
+    // First pass: remove expired entries from the min-heap root
     while (this.expirationHeap.length > 0) {
       const oldest = this.expirationHeap[0];
 
-      // Check if entry still exists and matches
-      const entry = this.cache.get(oldest.key);
-      if (!entry || entry.expiresAt !== oldest.expiresAt) {
+      // Check if entry still exists and matches this heap node's generation
+      const slot = this.cache.get(oldest.key);
+      if (!slot || slot.seq !== oldest.seq) {
         // Stale heap entry, remove it
-        this.expirationHeap.shift();
+        this.heapPop();
         continue;
       }
 
       if (oldest.expiresAt <= now) {
         // Expired, remove both
         this.cache.delete(oldest.key);
-        this.expirationHeap.shift();
+        this.heapPop();
         this.stats.evictions++;
       } else {
         // Not expired, stop
@@ -270,10 +331,11 @@ export class ResponseCache {
       }
     }
 
-    // Second pass: if still at capacity, evict oldest
+    // Second pass: if still at capacity, evict earliest-expiring live entries
     while (this.cache.size >= this.config.maxSize && this.expirationHeap.length > 0) {
-      const oldest = this.expirationHeap.shift()!;
-      if (this.cache.has(oldest.key)) {
+      const oldest = this.heapPop()!;
+      const slot = this.cache.get(oldest.key);
+      if (slot && slot.seq === oldest.seq) {
         this.cache.delete(oldest.key);
         this.stats.evictions++;
       }
