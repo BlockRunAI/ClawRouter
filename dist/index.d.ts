@@ -1019,6 +1019,13 @@ declare class SpendControl {
      * file clears that refusal.
      */
     reloadLimits(): void;
+    /**
+     * Take on the limits `fresh` just read from storage, refusal state included,
+     * without reading storage again. A write that did not land uses this to put
+     * the live limits back to what spending.json holds: a second read could
+     * fail, and reloadLimits() would then keep the unsaved change in force.
+     */
+    adoptLimitsFrom(fresh: SpendControl): void;
     check(estimatedCost: number, counterparty?: CounterpartyInfo, options?: AmountCheckOptions): CheckResult;
     /**
      * The amount windows alone, with no counterparty to inspect.
@@ -1051,8 +1058,14 @@ declare class SpendControl {
      * signer permanently consume budget. They expire on their own so a caller
      * that never settles or releases (process killed mid-payment, a transport
      * that hangs past the payment timeout) cannot wedge the window shut.
+     *
+     * `untilReleased` is for a caller that settles or releases on every path out
+     * of the call it holds for. Its hold lasts as long as that call, however
+     * long it runs, instead of lapsing while the call is still out.
      */
-    reserve(amount: number): string;
+    reserve(amount: number, opts?: {
+        untilReleased?: boolean;
+    }): string;
     /** Convert a reservation into recorded spend (the payment was signed). */
     /**
      * Turn a reservation into recorded spend. Returns false when there was
