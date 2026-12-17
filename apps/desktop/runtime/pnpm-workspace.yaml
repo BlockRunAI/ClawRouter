@@ -1,3 +1,6 @@
+# Without this every command shim carries NODE_PATH with the build machine's
+# absolute paths, and the packaged app would search them on the user's Mac.
+extendNodePath: false
 allowBuilds:
   "@deepseek-ai/dsh-subprocess-local": true
   "@google/genai": true

@@ -16,6 +16,7 @@ import {
 } from "../electron/core/chains";
 import { api } from "./api";
 import { walletActivity } from "./connection-state";
+import { newestOnly } from "./latest";
 import { AGENT_ICON_DATA } from "./agent-icons";
 import BLOCKRUN_ICON from "./blockrun-icon.svg";
 import OPENCLAW_ICON from "./openclaw-x-avatar.jpg";
@@ -70,11 +71,23 @@ export function App() {
 
   const reportError = (text: string) => setNotice({ kind: "error", text });
 
+  // Refreshes overlap: the timers, and one after every operation. A slow older
+  // one must not put "Router offline" back over a newer answer.
+  const [askAgents] = useState(newestOnly);
+  const [askDashboard] = useState(newestOnly);
+
   async function refresh() {
+    const agentsAreNewest = askAgents();
+    const dashboardIsNewest = askDashboard();
+    const showDashboard = (data: DashboardData) => {
+      if (dashboardIsNewest()) setDashboard(data);
+    };
     await Promise.allSettled([
-      api.statuses().then(setAgents),
-      api.dashboard().then(setDashboard, (error: unknown) =>
-        setDashboard({
+      api.statuses().then((statuses) => {
+        if (agentsAreNewest()) setAgents(statuses);
+      }),
+      api.dashboard().then(showDashboard, (error: unknown) =>
+        showDashboard({
           proxy: {
             reachable: false,
             error: error instanceof Error ? error.message : String(error),
@@ -91,6 +104,25 @@ export function App() {
     const timer = window.setInterval(() => void refresh(), 15_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  // The router starts a moment after the window opens. On the 15 s timer alone
+  // a new user saw "Router offline" and no models for about 18 s. While it is
+  // offline, look every 2 s for a minute, one look at a time.
+  const online = dashboard?.proxy.reachable ?? false;
+  useEffect(() => {
+    if (online) return;
+    let looks = 0;
+    let looking = false;
+    const timer = window.setInterval(() => {
+      if (looking) return;
+      if (++looks > 30) return window.clearInterval(timer);
+      looking = true;
+      void refresh().finally(() => {
+        looking = false;
+      });
+    }, 2_000);
+    return () => window.clearInterval(timer);
+  }, [online]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;

@@ -214,6 +214,46 @@ describe("ServiceSupervisor ownership", () => {
     await expect(supervisor.ensureCodexBridge()).rejects.toThrow("Desktop did not start");
   });
 
+  it("quitting stops a service and the process its command started", async () => {
+    // clawrouter-codex is such a command: it spawns the bridge and waits. Quitting
+    // used to stop only the command, so the bridge kept port 8403 and the next
+    // Connect failed with "Port 8403 is occupied".
+    const supervisor = new ServiceSupervisor(await context(fetch), async () => false);
+    const child = await (
+      supervisor as unknown as {
+        start(n: string, c: string, a: string[], e: NodeJS.ProcessEnv): Promise<ChildProcess>;
+      }
+    ).start(
+      "codex-bridge",
+      process.execPath,
+      [
+        "-e",
+        'const c = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); process.stdout.write(c.pid + "\\n"); setInterval(() => {}, 1000);',
+      ],
+      process.env,
+    );
+    const bridge = Number(
+      await new Promise<string>((resolve) =>
+        child.stdout!.once("data", (chunk) => resolve(String(chunk).trim())),
+      ),
+    );
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(alive(bridge)).toBe(true);
+    try {
+      await supervisor.stopAll();
+      await expect.poll(() => [alive(child.pid!), alive(bridge)]).toEqual([false, false]);
+    } finally {
+      if (alive(bridge)) process.kill(bridge, "SIGKILL");
+    }
+  });
+
   it("accepts a listener owned by a descendant of the spawned command", async () => {
     const parents = new Map([
       ["902", "701"],
