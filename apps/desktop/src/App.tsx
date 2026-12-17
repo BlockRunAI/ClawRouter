@@ -92,6 +92,25 @@ export function App() {
     return () => window.clearInterval(timer);
   }, []);
 
+  // The router starts a moment after the window opens. On the 15 s timer alone
+  // a new user saw "Router offline" and no models for about 18 s. While it is
+  // offline, look every 2 s for a minute, one look at a time.
+  const online = dashboard?.proxy.reachable ?? false;
+  useEffect(() => {
+    if (online) return;
+    let looks = 0;
+    let looking = false;
+    const timer = window.setInterval(() => {
+      if (looking) return;
+      if (++looks > 30) return window.clearInterval(timer);
+      looking = true;
+      void refresh().finally(() => {
+        looking = false;
+      });
+    }, 2_000);
+    return () => window.clearInterval(timer);
+  }, [online]);
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
