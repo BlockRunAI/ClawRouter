@@ -4,8 +4,9 @@ Brings Desktop from ClawRouter 0.12.278 to 0.12.354.
 
 ## From ClawRouter 0.12.279 to 0.12.354
 
-- **You are not charged twice for one answer.** If a client hangs up after
-  paying and sends the same request again, it gets the paid answer.
+- **A quick resend is not charged twice.** If a client hangs up after paying and
+  sends the same request again within 30 seconds of the answer, it gets that
+  answer instead of paying again.
 - **Spend limits count every paid call**, including lost replies, long calls and
   parallel payments.
 - **New models,** and retired ones point to their replacements.
@@ -45,7 +46,7 @@ Anyway after the blocked launch. Do not disable Gatekeeper or clear quarantine.
 
 ## Validation scope
 
-109 automated tests passed; 1 skipped. The packaged app was also run on an
+111 automated tests passed; 1 skipped. The packaged app was also run on an
 Apple Silicon Mac with an empty home folder: the router started, a free model
 answered, Codex connected through the bridge, quitting closed both ports, the
 next launch connected again, and disconnecting restored `config.toml` exactly.
