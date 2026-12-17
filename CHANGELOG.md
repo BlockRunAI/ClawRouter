@@ -4,6 +4,42 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.354 — December 17, 2026
+
+### Fixed
+
+Spend limits and budgets. All six were found and fixed by @ZeroOps-HQ.
+
+- **API keys: `/v1/messages` now counts against your spend limits.** With an
+  API key and a limit such as `daily=5`, paid calls through `/v1/messages` (the
+  Anthropic SDK path) were counted as $0, so no limit ever stopped them. Each
+  call now counts at its estimated cost. **If you use this path with a limit
+  set, calls that used to go through can now be refused** with "Daily limit
+  exceeded" or the like. Raise the limit with `clawrouter policy limit` if it
+  is too low. Free models still count as $0, and wallets are unchanged. (#776)
+- **Long calls hold their budget until they finish.** With an hourly, daily or
+  session limit, a call that ran past two minutes stopped counting while it was
+  still running, so a second call could pass and take the total over the limit.
+  The same could happen while a Polymarket order hung. (#777)
+- **A `/policy` change that fails to save no longer takes effect.** When the
+  command reported that the write did not land, the running proxy kept the new,
+  possibly looser, limits until a restart. It now goes back to the saved
+  ones. (#778)
+- **Polymarket: a bad size or price no longer turns off the session cap.** A
+  market sell with a size that is not a positive number, or a limit order with
+  such a price, could disable `POLYMARKET_MAX_SESSION_USD` until a restart.
+  Both are now refused before anything is sent. (#775)
+- **A free answer no longer makes your wallet look short.** When the paid
+  models failed and a free one answered, the paid estimate was still taken off
+  the cached balance, so later paid requests could be moved to a free model for
+  up to 30 seconds. (#779)
+- **A finished payment always shows in the cached balance.** When two payments
+  ran at once, the second could be missed for up to 30 seconds, so a nearly
+  empty wallet looked funded and the request failed instead of moving to a free
+  model. (#781)
+
+---
+
 ## v0.12.353 — December 13, 2026
 
 ### Fixed
