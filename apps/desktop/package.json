@@ -85,7 +85,9 @@
         "from": "runtime/node_modules",
         "to": "runtime/node_modules",
         "filter": [
-          "**/*"
+          "**/*",
+          "!.modules.yaml",
+          "!.pnpm-workspace-state*.json"
         ]
       }
     ],

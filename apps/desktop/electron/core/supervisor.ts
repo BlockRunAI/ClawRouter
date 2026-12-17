@@ -163,9 +163,13 @@ export class ServiceSupervisor {
     return true;
   }
 
+  /**
+   * Stop every service with all of its processes. The signals go out before the
+   * first await, because `before-quit` does not wait for this.
+   */
   async stopAll(): Promise<void> {
     for (const child of this.children.values()) {
-      if (!child.killed) child.kill("SIGTERM");
+      if (!child.killed) signalGroup(child, "SIGTERM");
     }
     this.children.clear();
   }
@@ -181,6 +185,9 @@ export class ServiceSupervisor {
     const child = spawn(command, args, {
       env: await withEmbeddedNode(this.context.stateDir, env),
       stdio: ["ignore", "pipe", "pipe"],
+      // Its own process group, so stopAll() also reaches a process the command
+      // started: clawrouter-codex spawns the bridge and does not forward signals.
+      detached: process.platform !== "win32",
     });
     child.stdout?.on("data", (chunk) => console.log(`[${name}] ${String(chunk).trimEnd()}`));
     child.stderr?.on("data", (chunk) => console.error(`[${name}] ${String(chunk).trimEnd()}`));
@@ -260,6 +267,16 @@ function signal(pid: number, name: "SIGTERM" | "SIGKILL"): void {
     process.kill(pid, name);
   } catch {
     // Already gone, or not ours to signal; the port check decides what happens next.
+  }
+}
+
+/** Signal a service's whole process group, or the child alone when it leads none. */
+function signalGroup(child: ChildProcess, name: "SIGTERM"): void {
+  try {
+    if (!child.pid || process.platform === "win32") throw new Error("no process group");
+    process.kill(-child.pid, name);
+  } catch {
+    child.kill(name);
   }
 }
 
