@@ -24,7 +24,7 @@ import {
 import { getSolanaAddress } from "./wallet.js";
 import { PAYMENT_CHAIN_GATEWAYS, isPaymentChain, type PaymentChain } from "./payment-chain.js";
 import { generateReport } from "./report.js";
-import { formatRecentLogs } from "./stats.js";
+import { formatRecentLogs, type AggregatedStats } from "./stats.js";
 import { runDoctor } from "./doctor.js";
 import { PARTNER_SERVICES } from "./partners/index.js";
 import { runPolicyCommand } from "./commands/policy.js";
@@ -434,30 +434,26 @@ async function cmdModels(port: number): Promise<void> {
 
 async function cmdStats(port: number, days: number): Promise<void> {
   try {
-    const data = (await queryProxy(`/stats?days=${days}`, port)) as Record<string, unknown>;
-    const stats = data as {
-      totalRequests?: number;
-      totalCostUsd?: number;
-      savedUsd?: number;
-      savingsPercent?: number;
-      topModels?: Array<{ model: string; requests: number; costUsd: number }>;
-    };
+    const stats = (await queryProxy(`/stats?days=${days}`, port)) as Partial<AggregatedStats>;
 
     console.log(`\nUsage Stats (last ${days} days)\n`);
     console.log(`  Requests: ${stats.totalRequests ?? 0}`);
-    console.log(`  Cost:     $${(stats.totalCostUsd ?? 0).toFixed(4)}`);
-    if (stats.savedUsd) {
+    console.log(`  Cost:     $${(stats.totalCost ?? 0).toFixed(4)}`);
+    if (stats.totalSavings) {
       console.log(
-        `  Saved:    $${stats.savedUsd.toFixed(4)} (${stats.savingsPercent?.toFixed(0) ?? 0}% vs Opus)`,
+        `  Saved:    $${stats.totalSavings.toFixed(4)} (${stats.savingsPercentage?.toFixed(0) ?? 0}% vs Opus)`,
       );
     }
 
-    if (stats.topModels && stats.topModels.length > 0) {
+    const topModels = Object.entries(stats.byModel ?? {})
+      .sort((a, b) => b[1].count - a[1].count)
+      .slice(0, 10);
+    if (topModels.length > 0) {
       console.log();
       console.log(`  Top Models:`);
-      for (const m of stats.topModels.slice(0, 10)) {
+      for (const [model, usage] of topModels) {
         console.log(
-          `    ${m.model.padEnd(40)} ${String(m.requests).padStart(5)} reqs  $${m.costUsd.toFixed(4)}`,
+          `    ${model.padEnd(40)} ${String(usage.count).padStart(5)} reqs  $${usage.cost.toFixed(4)}`,
         );
       }
     }
