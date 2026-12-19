@@ -23,6 +23,12 @@ updates:
       x402:
         patterns:
           - "@x402/*"
+      # @noble/curves and @scure/bip32 each pin one exact @noble/hashes, so a
+      # hashes bump on its own leaves the wallet-key path on two copies (#786).
+      noble:
+        patterns:
+          - "@noble/*"
+          - "@scure/*"
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

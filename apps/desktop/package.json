@@ -37,7 +37,7 @@
     "electron-builder": "26.15.3",
     "esbuild": "0.28.1",
     "typescript": "7.0.2",
-    "vite": "8.2.4",
+    "vite": "8.2.6",
     "vitest": "4.1.12"
   },
   "overrides": {
@@ -52,6 +52,7 @@
     "minimatch@10": "11.0.10",
     "minimatch@11": "11.0.10",
     "cross-spawn": "^7.1.0",
+    "semver@7": "7.8.6",
     "tar": "8.1.2",
     "@electron/asar": "4.3.4",
     "glob": "14.0.6"
