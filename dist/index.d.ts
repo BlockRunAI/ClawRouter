@@ -617,6 +617,8 @@ type SufficiencyResult = {
     info: BalanceInfo;
     /** If insufficient, the shortfall as "$X.XX" */
     shortfall?: string;
+    /** Set when a hold was taken: returns it. Safe to call more than once. */
+    release?: () => void;
 };
 /**
  * Monitors USDC balance on Base (default) or Arc. Both chains share the EVM
@@ -641,6 +643,8 @@ declare class BalanceMonitor {
     private inflightFetch;
     /** Incremented on invalidate() so a superseded in-flight read cannot repopulate the cache. */
     private cacheEpoch;
+    /** Estimates of admitted requests that have not finished yet (see checkSufficient). */
+    private heldMicros;
     constructor(walletAddress: string, chain?: EvmBalanceChain, fetchImpl?: typeof fetch);
     /** Which chain's USDC this monitor reads. */
     getChain(): EvmBalanceChain;
@@ -652,9 +656,16 @@ declare class BalanceMonitor {
     /**
      * Check if balance is sufficient for an estimated cost.
      *
+     * Requests still running hold their estimate until they finish, and the
+     * check counts only what they leave. With `holdMicros`, a sufficient result
+     * holds that much in the same step, so concurrent requests cannot all pass
+     * on the same balance; the caller must call `release()` when it is done.
+     *
      * @param estimatedCostMicros - Estimated cost in USDC smallest unit (6 decimals)
+     * @param holdMicros - Amount to hold while the request runs
      */
-    checkSufficient(estimatedCostMicros: bigint): Promise<SufficiencyResult>;
+    checkSufficient(estimatedCostMicros: bigint, holdMicros?: bigint): Promise<SufficiencyResult>;
+    private hold;
     /**
      * Optimistically deduct estimated cost from cached balance.
      * Call this after a successful payment to keep cache accurate.
@@ -735,6 +746,8 @@ type SolanaSufficiencyResult = {
     sufficient: boolean;
     info: SolanaBalanceInfo;
     shortfall?: string;
+    /** Set when a hold was taken: returns it. Safe to call more than once. */
+    release?: () => void;
 };
 declare class SolanaBalanceMonitor {
     private readonly rpc;
@@ -743,15 +756,19 @@ declare class SolanaBalanceMonitor {
     private cachedAt;
     private inflightFetch;
     private cacheEpoch;
+    /** Estimates of admitted requests that have not finished yet (see checkSufficient). */
+    private heldMicros;
     constructor(walletAddress: string, rpcUrl?: string);
     checkBalance(): Promise<SolanaBalanceInfo>;
     deductEstimated(amountMicros: bigint): void;
     invalidate(): void;
     refresh(): Promise<SolanaBalanceInfo>;
     /**
-     * Check if balance is sufficient for an estimated cost.
+     * Check if balance is sufficient for an estimated cost, net of what running
+     * requests hold. Same contract as BalanceMonitor.checkSufficient.
      */
-    checkSufficient(estimatedCostMicros: bigint): Promise<SolanaSufficiencyResult>;
+    checkSufficient(estimatedCostMicros: bigint, holdMicros?: bigint): Promise<SolanaSufficiencyResult>;
+    private hold;
     /**
      * Format USDC amount (in micros) as "$X.XX".
      */
