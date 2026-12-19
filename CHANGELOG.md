@@ -4,6 +4,22 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.356 — December 19, 2026
+
+### Changed
+
+- **Polymarket orders return as soon as they are matched or placed.** The
+  Polymarket client used to wait up to 30 seconds after a matched order to
+  look up its settlement transaction hashes. `@polymarket/clob-client-v2`
+  1.3.2 no longer does. The order result still says `matched`, and still
+  returns `tradeIDs`; the `tx:` line appears only when the exchange sends the
+  hashes with its answer. (#802)
+- **Dependencies:** `@noble/hashes`, `@noble/curves` and `@scure/bip32` 2.5.0,
+  viem 2.58.13. Wallet keys and addresses derived from a recovery phrase, and
+  signed payments, are identical to v0.12.355. (#802)
+
+---
+
 ## v0.12.355 — December 19, 2026
 
 ### Fixed
