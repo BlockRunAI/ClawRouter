@@ -4,6 +4,40 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.355 — December 19, 2026
+
+### Fixed
+
+- **`clawrouter stats` shows cost, savings and top models again.** The command
+  printed the right request count but `$0.0000` for cost, and no savings or
+  model list: it read field names that `/stats` does not return. Models are
+  listed by request count, ten at most. Thanks @DevStink (#794).
+- **Requests sent at the same time no longer all pass on one balance.** With a
+  nearly empty wallet, paid requests that arrived together each compared their
+  own estimate with the whole balance, so more went to paid models than the
+  wallet could cover and the extra payments were declined. For a model you
+  chose by name, that came back as a payment error. Each running request now
+  holds its estimate until it finishes, and one that does not fit moves to a
+  free model with the usual notice. **With a low balance and several requests
+  at once, some can now go to a free model sooner than before.** A free answer
+  given for want of balance is also no longer cached in place of the paid one.
+  Thanks @ZeroOps-HQ (#782).
+
+### Security
+
+- **undici 8.14.1.** Thirteen fixes upstream, among them TLS options that were
+  dropped on some proxy routes and crashes on malformed HTTP/2. ClawRouter
+  uses undici for its upstream proxy support. (#795)
+- **Desktop build tooling:** vite 8.2.6 (code execution through a dev server
+  exposed to the network; development only) and semver 7.8.6 (ReDoS in range
+  parsing) in the Desktop and Desktop runtime locks. (#795)
+
+### Changed
+
+- **Dependencies:** `@x402/*` 2.34.0. Signed payments are identical to 2.33.0.
+
+---
+
 ## v0.12.354 — December 17, 2026
 
 ### Fixed
