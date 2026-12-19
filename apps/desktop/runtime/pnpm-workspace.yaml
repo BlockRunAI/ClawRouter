@@ -11,7 +11,7 @@ allowBuilds:
 packages:
   - "."
 overrides:
-  "@blockrun/clawrouter": 0.12.355
+  "@blockrun/clawrouter": 0.12.356
   # Mirrors the root package.json security pins. This runtime is a SEPARATE pnpm
   # install that electron-builder packages into the app, so the root `overrides`
   # never reach it — @polymarket/builder-relayer-client was still dragging
@@ -46,4 +46,5 @@ overrides:
   "@preact/signals-core": 1.14.4
 minimumReleaseAgeExclude:
   - "@blockrun/clawrouter@0.12.355"
+  - "@blockrun/clawrouter@0.12.356"
   - "@blockrun/llm@4.6.3"

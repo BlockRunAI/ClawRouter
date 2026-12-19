@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@blockrun/clawrouter': 0.12.355
+  '@blockrun/clawrouter': 0.12.356
   axios: ^1.20.0
   undici: ^8.14.1
   ws: ^8.23.0
@@ -32,8 +32,8 @@ importers:
   .:
     dependencies:
       '@blockrun/clawrouter':
-        specifier: 0.12.355
-        version: 0.12.355(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)
+        specifier: 0.12.356
+        version: 0.12.356(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)
       '@blockrun/clawrouter-codex':
         specifier: 0.4.0
         version: 0.4.0(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)
@@ -189,8 +189,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@blockrun/clawrouter@0.12.355':
-    resolution: {integrity: sha512-r3Bjdq0fTHSlwinYNDozNQ+9IDL8sONnwlSJBJiUnNLemkQaHmphN48b+gcBSVDG7hAoJG0mp1ibGZXDQYswhw==}
+  '@blockrun/clawrouter@0.12.356':
+    resolution: {integrity: sha512-O2fq5BXjp/b+8pi4EAY1qjc+6yqG30FJsyiUV8MCqibT28CP46b0mX4qYZqFrNuOlk99l3E4ils3zG7xhSp97w==}
     engines: {node: '>=22.19.0'}
     hasBin: true
     peerDependencies:
@@ -2929,8 +2929,8 @@ packages:
     resolution: {integrity: sha512-rZLCFxEdYahl5FiJmhe22RDXysS1ibFJlWz4NT0s3itJRYq3XJzXXHXEZkAQplU+nIS1IlbbKjA4zDQaeCyYtg==}
     deprecated: This package is deprecated. Please migrate to the unified Polymarket SDK. Follow https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk to get started.
 
-  '@polymarket/clob-client-v2@1.3.1':
-    resolution: {integrity: sha512-vJ/TWmwLRx+Vvq8zh04sF70MnXS/fJv8PRUWvtK1klEBCWto4xc3av47NCIHq6cuaUTMW1xq6g0Y5RzGJ+d9Hg==}
+  '@polymarket/clob-client-v2@1.3.2':
+    resolution: {integrity: sha512-bUysHOjk6yuo1CrHTVcpsgGxJCXFNGuMo0e2GqnAjaT/TZd1l/PVWzaXmYMXLx5SEf/xBfMtERxfn9pGgbCV7A==}
     engines: {node: '>=20.10'}
 
   '@preact/signals-core@1.14.4':
@@ -4907,7 +4907,7 @@ snapshots:
 
   '@blockrun/clawrouter-codex@0.4.0(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)':
     dependencies:
-      '@blockrun/clawrouter': 0.12.355(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)
+      '@blockrun/clawrouter': 0.12.356(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)
       '@blockrun/llm': 3.13.2(typescript@5.9.3)(zod@4.6.7)
       viem: 2.57.13(typescript@5.9.3)(zod@4.6.7)
     transitivePeerDependencies:
@@ -4926,13 +4926,13 @@ snapshots:
       - utf-8-validate
       - zod
 
-  '@blockrun/clawrouter@0.12.355(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)':
+  '@blockrun/clawrouter@0.12.356(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)':
     dependencies:
       '@blockrun/llm': 4.6.3(@solana/kit@8.6.0(typescript@5.9.3))(@x402/core@2.34.0)(@x402/svm@2.34.0(@solana/kit@8.6.0(typescript@5.9.3))(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)
       '@noble/hashes': 2.4.0
       '@polymarket/builder-relayer-client': 0.0.10(zod@4.6.7)
       '@polymarket/builder-signing-sdk': 0.0.8
-      '@polymarket/clob-client-v2': 1.3.1(typescript@5.9.3)(zod@4.6.7)
+      '@polymarket/clob-client-v2': 1.3.2(typescript@5.9.3)(zod@4.6.7)
       '@scure/bip32': 2.4.0
       '@scure/bip39': 1.6.0
       '@solana/kit': 8.6.0(typescript@5.9.3)
@@ -8253,7 +8253,7 @@ snapshots:
       - debug
       - supports-color
 
-  '@polymarket/clob-client-v2@1.3.1(typescript@5.9.3)(zod@4.6.7)':
+  '@polymarket/clob-client-v2@1.3.2(typescript@5.9.3)(zod@4.6.7)':
     dependencies:
       '@ethersproject/providers': 5.8.0
       '@ethersproject/wallet': 5.8.0
