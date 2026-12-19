@@ -53,6 +53,8 @@ const paymentStore = new AsyncLocalStorage<
     batchPaymentOut?: boolean;
     /** The current attempt's paid 200 has arrived and its body is still being read. */
     paidAnswerArriving?: boolean;
+    /** Returns this request's hold on the wallet balance (see the pre-request balance check). */
+    releaseBalanceHold?: () => void;
   } & JobPollScope
 >();
 import { finished, Readable, Transform } from "node:stream";
@@ -5311,6 +5313,10 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           res.write("data: [DONE]\n\n");
           res.end();
         }
+      } finally {
+        // The response is done (and any deduction applied): stop holding its
+        // estimate against the wallet balance.
+        paymentStore.getStore()?.releaseBalanceHold?.();
       }
     }); // end paymentStore.run()
 
@@ -6017,6 +6023,8 @@ async function proxyRequest(
       }
     | undefined;
   let balanceFallbackNotice: string | undefined;
+  /** Sent to a free model because the balance check failed; its answer is not the paid one. */
+  let balanceDowngraded = false;
   let budgetDowngradeNotice: string | undefined;
   let budgetDowngradeHeaderMode: "downgraded" | undefined;
   let accumulatedContent = ""; // For session journal event extraction
@@ -7306,11 +7314,19 @@ async function proxyRequest(
       // their first byte until past OpenClaw's ~10-15s silence timeout. On
       // timeout we proceed optimistically; the in-flight RPC still resolves in
       // the background and warms the monitor's cache for the next request.
+      //
+      // A sufficient check holds this request's estimate against the balance
+      // until the request ends, so concurrent requests cannot all pass on the
+      // same balance. The request handler returns it once proxyRequest is done.
       let sufficiency: Awaited<ReturnType<typeof balanceMonitor.checkSufficient>> | null = null;
       let balanceCheckTimer: ReturnType<typeof setTimeout> | undefined;
+      const check = balanceMonitor.checkSufficient(
+        bufferedCostMicros,
+        preflightEstimatedCostMicros,
+      );
       try {
         sufficiency = await Promise.race([
-          balanceMonitor.checkSufficient(bufferedCostMicros),
+          check,
           new Promise<null>((resolve) => {
             balanceCheckTimer = setTimeout(() => {
               console.warn(
@@ -7327,6 +7343,17 @@ async function proxyRequest(
       } finally {
         clearTimeout(balanceCheckTimer);
       }
+      const store = paymentStore.getStore();
+      if (sufficiency) {
+        if (store) store.releaseBalanceHold = sufficiency.release;
+        else sufficiency.release?.();
+      } else {
+        // Timed out: this request went ahead unchecked, so it holds nothing.
+        check.then(
+          (late) => late.release?.(),
+          () => {},
+        );
+      }
 
       if (sufficiency && (sufficiency.info.isEmpty || !sufficiency.sufficient)) {
         // Wallet is empty or insufficient — fallback to best available free model
@@ -7338,6 +7365,7 @@ async function proxyRequest(
         modelId = freeFallback;
         isFreeModel = true; // keep in sync — budget logic gates on !isFreeModel
         estimatedCostMicros = undefined;
+        balanceDowngraded = true;
         // Update the body with new model (map free/ → nvidia/ for upstream)
         const parsed = JSON.parse(body.toString()) as Record<string, unknown>;
         parsed.model = toUpstreamModelId(freeFallback);
@@ -9176,8 +9204,15 @@ async function proxyRequest(
       // Pass the request headers, as the lookup does: a request that bypassed the
       // cache with `Cache-Control: no-cache` must not have its response stored and
       // served to the next caller.
-      // Nor an empty turn: asking again may get an answer.
-      if (upstream.status === 200 && !emptyTurn && responseCache.shouldCache(body, reqHeaders)) {
+      // Nor an empty turn: asking again may get an answer. Nor a free answer
+      // given in place of the paid model for want of balance: the key is the
+      // paid request's, and the balance may cover it next time.
+      if (
+        upstream.status === 200 &&
+        !emptyTurn &&
+        !balanceDowngraded &&
+        responseCache.shouldCache(body, reqHeaders)
+      ) {
         responseCache.set(cacheKey, {
           body: responseBody,
           status: upstream.status,

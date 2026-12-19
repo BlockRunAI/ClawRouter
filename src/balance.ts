@@ -87,6 +87,8 @@ export type SufficiencyResult = {
   info: BalanceInfo;
   /** If insufficient, the shortfall as "$X.XX" */
   shortfall?: string;
+  /** Set when a hold was taken: returns it. Safe to call more than once. */
+  release?: () => void;
 };
 
 /**
@@ -113,6 +115,8 @@ export class BalanceMonitor {
   private inflightFetch: Promise<bigint> | null = null;
   /** Incremented on invalidate() so a superseded in-flight read cannot repopulate the cache. */
   private cacheEpoch = 0;
+  /** Estimates of admitted requests that have not finished yet (see checkSufficient). */
+  private heldMicros = 0n;
 
   constructor(walletAddress: string, chain: EvmBalanceChain = "base", fetchImpl?: typeof fetch) {
     this.walletAddress = walletAddress as `0x${string}`;
@@ -182,20 +186,41 @@ export class BalanceMonitor {
   /**
    * Check if balance is sufficient for an estimated cost.
    *
+   * Requests still running hold their estimate until they finish, and the
+   * check counts only what they leave. With `holdMicros`, a sufficient result
+   * holds that much in the same step, so concurrent requests cannot all pass
+   * on the same balance; the caller must call `release()` when it is done.
+   *
    * @param estimatedCostMicros - Estimated cost in USDC smallest unit (6 decimals)
+   * @param holdMicros - Amount to hold while the request runs
    */
-  async checkSufficient(estimatedCostMicros: bigint): Promise<SufficiencyResult> {
+  async checkSufficient(
+    estimatedCostMicros: bigint,
+    holdMicros?: bigint,
+  ): Promise<SufficiencyResult> {
     const info = await this.checkBalance();
+    const available = info.balance - this.heldMicros;
 
-    if (info.balance >= estimatedCostMicros) {
-      return { sufficient: true, info };
+    if (available >= estimatedCostMicros) {
+      return { sufficient: true, info, release: this.hold(holdMicros) };
     }
 
-    const shortfall = estimatedCostMicros - info.balance;
+    const shortfall = estimatedCostMicros - available;
     return {
       sufficient: false,
       info,
       shortfall: this.formatUSDC(shortfall),
+    };
+  }
+
+  private hold(amountMicros: bigint | undefined): (() => void) | undefined {
+    if (amountMicros === undefined || amountMicros <= 0n) return undefined;
+    this.heldMicros += amountMicros;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      this.heldMicros -= amountMicros;
     };
   }
 

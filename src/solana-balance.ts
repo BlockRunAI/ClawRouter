@@ -25,6 +25,8 @@ export type SolanaSufficiencyResult = {
   sufficient: boolean;
   info: SolanaBalanceInfo;
   shortfall?: string;
+  /** Set when a hold was taken: returns it. Safe to call more than once. */
+  release?: () => void;
 };
 
 export class SolanaBalanceMonitor {
@@ -34,6 +36,8 @@ export class SolanaBalanceMonitor {
   private cachedAt = 0;
   private inflightFetch: Promise<bigint> | null = null;
   private cacheEpoch = 0;
+  /** Estimates of admitted requests that have not finished yet (see checkSufficient). */
+  private heldMicros = 0n;
 
   constructor(walletAddress: string, rpcUrl?: string) {
     this.walletAddress = walletAddress;
@@ -107,18 +111,34 @@ export class SolanaBalanceMonitor {
   }
 
   /**
-   * Check if balance is sufficient for an estimated cost.
+   * Check if balance is sufficient for an estimated cost, net of what running
+   * requests hold. Same contract as BalanceMonitor.checkSufficient.
    */
-  async checkSufficient(estimatedCostMicros: bigint): Promise<SolanaSufficiencyResult> {
+  async checkSufficient(
+    estimatedCostMicros: bigint,
+    holdMicros?: bigint,
+  ): Promise<SolanaSufficiencyResult> {
     const info = await this.checkBalance();
-    if (info.balance >= estimatedCostMicros) {
-      return { sufficient: true, info };
+    const available = info.balance - this.heldMicros;
+    if (available >= estimatedCostMicros) {
+      return { sufficient: true, info, release: this.hold(holdMicros) };
     }
-    const shortfall = estimatedCostMicros - info.balance;
+    const shortfall = estimatedCostMicros - available;
     return {
       sufficient: false,
       info,
       shortfall: this.formatUSDC(shortfall),
+    };
+  }
+
+  private hold(amountMicros: bigint | undefined): (() => void) | undefined {
+    if (amountMicros === undefined || amountMicros <= 0n) return undefined;
+    this.heldMicros += amountMicros;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      this.heldMicros -= amountMicros;
     };
   }
 

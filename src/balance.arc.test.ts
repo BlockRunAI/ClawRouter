@@ -160,6 +160,23 @@ describe("BalanceMonitor on Arc", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it("holds an admitted estimate so concurrent checks see what it leaves", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ balance: "300000" }));
+    const monitor = new BalanceMonitor(ADDRESS, "arc", fetchImpl as typeof fetch);
+
+    const [a, b] = await Promise.all([
+      monitor.checkSufficient(300_000n, 200_000n),
+      monitor.checkSufficient(300_000n, 200_000n),
+    ]);
+    expect([a.sufficient, b.sufficient].sort()).toEqual([false, true]);
+
+    const admitted = a.sufficient ? a : b;
+    admitted.release?.();
+    admitted.release?.(); // a second call returns nothing more
+    expect((await monitor.checkSufficient(300_000n)).sufficient).toBe(true);
+    expect((await monitor.checkSufficient(300_001n)).sufficient).toBe(false);
+  });
+
   it("re-reads after a payment larger than the cached balance", async () => {
     const fetchImpl = vi
       .fn()
