@@ -37,6 +37,9 @@ overrides:
   # Windows batch-file command injection (GHSA, fixed in 7.1.0; 7.1.x tarballs
   # diffed 2026-12-02: escaping changes only, same sole maintainer).
   cross-spawn: ^7.1.0
+  # ReDoS in range parsing (GHSA-rfgr-cjwv-66j6, fixed in 7.8.6). Consumers are
+  # pi-coding-agent (7.8.0) and sharp (7.8.5); both stay on the 7.x API.
+  "semver@7": 7.8.6
   # Hold fresh transitives to the versions the root lockfile already vetted, or to
   # releases at least 14 days old.
   viem: 2.57.13
