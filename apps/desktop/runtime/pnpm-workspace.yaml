@@ -11,13 +11,13 @@ allowBuilds:
 packages:
   - "."
 overrides:
-  "@blockrun/clawrouter": 0.12.354
+  "@blockrun/clawrouter": 0.12.355
   # Mirrors the root package.json security pins. This runtime is a SEPARATE pnpm
   # install that electron-builder packages into the app, so the root `overrides`
   # never reach it — @polymarket/builder-relayer-client was still dragging
   # axios 0.27.2 in here long after v0.12.238 fixed it at the root.
   axios: ^1.20.0
-  undici: ^8.12.3
+  undici: ^8.14.1
   ws: ^8.23.0
   brace-expansion: ^5.0.12
   fast-uri: ^3.1.9
@@ -45,5 +45,5 @@ overrides:
   viem: 2.57.13
   "@preact/signals-core": 1.14.4
 minimumReleaseAgeExclude:
-  - "@blockrun/clawrouter@0.12.354"
+  - "@blockrun/clawrouter@0.12.355"
   - "@blockrun/llm@4.6.3"
