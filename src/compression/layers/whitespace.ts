@@ -3,8 +3,9 @@
  *
  * Reduces excessive whitespace without changing semantic meaning.
  *
- * Safe for LLM: Tokenizers normalize whitespace anyway.
- * Expected savings: 3-8%
+ * The whitespace a line starts with is kept byte for byte: indentation is
+ * meaning in Python, YAML and Makefiles, and edits that quote a line must
+ * still match the file it came from.
  */
 
 import { NormalizedMessage } from "../types.js";
@@ -17,10 +18,12 @@ export interface WhitespaceResult {
 /**
  * Normalize whitespace in a string.
  *
+ * - CRLF and CR become LF
  * - Max 2 consecutive newlines
  * - Remove trailing whitespace from lines
- * - Normalize tabs to spaces
- * - Trim start/end
+ * - Inside a line (after its indentation): runs of spaces become one space,
+ *   tabs become 2 spaces
+ * - Remove blank lines at the start and end; the first line keeps its indentation
  */
 function normalizeWhitespace(content: string): string {
   // Defensive type check - content might be array/object for multimodal messages
@@ -35,14 +38,15 @@ function normalizeWhitespace(content: string): string {
       .replace(/\n{3,}/g, "\n\n")
       // Remove trailing whitespace from each line
       .replace(/[ \t]+$/gm, "")
-      // Normalize multiple spaces to single (except at line start for indentation)
-      .replace(/([^\n]) {2,}/g, "$1 ")
-      // Reduce excessive indentation (more than 8 spaces → 2 spaces per level)
-      .replace(/^[ ]{8,}/gm, (match) => "  ".repeat(Math.ceil(match.length / 4)))
-      // Normalize tabs to 2 spaces
-      .replace(/\t/g, "  ")
-      // Trim
-      .trim()
+      // Leave the indentation alone; collapse spaces and expand tabs after it
+      .replace(
+        /^([ \t]*)(.*)$/gm,
+        (_line, indent: string, rest: string) =>
+          indent + rest.replace(/ {2,}/g, " ").replace(/\t/g, "  "),
+      )
+      // Drop blank lines at the start and end (trailing whitespace is already gone)
+      .replace(/^\n+/, "")
+      .replace(/\n+$/, "")
   );
 }
 
