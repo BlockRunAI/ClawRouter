@@ -4,6 +4,23 @@ All notable changes to ClawRouter.
 
 ---
 
+## v0.12.357 — December 30, 2026
+
+### Fixed
+
+- **Compression keeps the indentation of every line.** The whitespace layer
+  rewrote leading spaces and tabs, which changed the meaning of Python, YAML
+  and Makefiles and made edits that quote a line fail to match the file. The
+  whitespace a line starts with is now sent as it is. Thanks @Shubham0523
+  (#811).
+
+### Changed
+
+- **Model counts** in the docs and the package description match the live
+  catalog: 92 chat models. Thanks @Tyagiquamar (#812).
+
+---
+
 ## v0.12.356 — December 19, 2026
 
 ### Changed
