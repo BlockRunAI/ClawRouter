@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@blockrun/clawrouter': 0.12.356
+  '@blockrun/clawrouter': 0.12.357
   axios: ^1.20.0
   undici: ^8.14.1
   ws: ^8.23.0
@@ -32,8 +32,8 @@ importers:
   .:
     dependencies:
       '@blockrun/clawrouter':
-        specifier: 0.12.356
-        version: 0.12.356(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)
+        specifier: 0.12.357
+        version: 0.12.357(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)
       '@blockrun/clawrouter-codex':
         specifier: 0.4.0
         version: 0.4.0(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)
@@ -189,8 +189,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@blockrun/clawrouter@0.12.356':
-    resolution: {integrity: sha512-O2fq5BXjp/b+8pi4EAY1qjc+6yqG30FJsyiUV8MCqibT28CP46b0mX4qYZqFrNuOlk99l3E4ils3zG7xhSp97w==}
+  '@blockrun/clawrouter@0.12.357':
+    resolution: {integrity: sha512-rKjUwqd4XjeVb/9SJMJAa4QwLh+sR0qvdmb/vXHEthoPb5u4MtfrzPAvAwRuuipaMxYlonYneJSiv43XPj5OkA==}
     engines: {node: '>=22.19.0'}
     hasBin: true
     peerDependencies:
@@ -4907,7 +4907,7 @@ snapshots:
 
   '@blockrun/clawrouter-codex@0.4.0(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)':
     dependencies:
-      '@blockrun/clawrouter': 0.12.356(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)
+      '@blockrun/clawrouter': 0.12.357(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)
       '@blockrun/llm': 3.13.2(typescript@5.9.3)(zod@4.6.7)
       viem: 2.57.13(typescript@5.9.3)(zod@4.6.7)
     transitivePeerDependencies:
@@ -4926,7 +4926,7 @@ snapshots:
       - utf-8-validate
       - zod
 
-  '@blockrun/clawrouter@0.12.356(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)':
+  '@blockrun/clawrouter@0.12.357(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)':
     dependencies:
       '@blockrun/llm': 4.6.3(@solana/kit@8.6.0(typescript@5.9.3))(@x402/core@2.34.0)(@x402/svm@2.34.0(@solana/kit@8.6.0(typescript@5.9.3))(@solana/sysvars@8.6.0(typescript@5.9.3))(typescript@5.9.3))(typescript@5.9.3)(zod@4.6.7)
       '@noble/hashes': 2.4.0
