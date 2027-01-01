@@ -153,11 +153,14 @@ svg {
   color: var(--inverse-text);
   background: var(--inverse);
 }
+/* The logo file is the brand kit's black (#0f1419). On the dark tile it has to
+   be white: brightness(0) first, so the result is #fff exactly and not the
+   inverse of an off-black. */
 .brand-mark img {
   width: 22px;
   height: 22px;
   object-fit: contain;
-  filter: invert(1);
+  filter: brightness(0) invert(1);
 }
 :root[data-theme="dark"] .brand-mark img {
   filter: none;
@@ -734,7 +737,7 @@ main {
   width: 23px;
   height: 23px;
   object-fit: contain;
-  filter: invert(1);
+  filter: brightness(0) invert(1);
 }
 :root[data-theme="dark"] .route-core > img {
   filter: none;
@@ -1266,6 +1269,11 @@ main {
   width: 19px;
   height: 19px;
   object-fit: contain;
+}
+/* The only img here is the BlockRun logo. Its file is black, which cannot be
+   seen on the dark theme's surface, so there it is drawn white. */
+:root[data-theme="dark"] .provider-mark img {
+  filter: brightness(0) invert(1);
 }
 .provider-anthropic {
   color: #bd664e;
