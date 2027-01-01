@@ -1,7 +1,10 @@
 <svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- The macOS app icon: the BlockRun logo (brand kit v2), white, on the app's
+       dark tile. The path is svg/logo-white.svg from BlockRunAI/branding, copied
+       unedited; tests/logo-v2.test.ts checks it. It sits centred at three
+       quarters of the tile (672 of 896), the proportion the kit uses for its
+       own apple-touch-icon. A <g transform>, not a nested <svg>: render-icon.cjs
+       styles every svg element to fill the page. -->
   <rect x="64" y="64" width="896" height="896" rx="224" fill="#111318"/>
-  <rect x="335" y="250" width="500" height="524" rx="128" stroke="#FFFFFF" stroke-width="72"/>
-  <path d="M154 370H264" stroke="#FFFFFF" stroke-width="58" stroke-linecap="round"/>
-  <path d="M112 512H264" stroke="#FFFFFF" stroke-width="58" stroke-linecap="round"/>
-  <path d="M154 654H264" stroke="#FFFFFF" stroke-width="58" stroke-linecap="round"/>
+  <g transform="translate(176 176) scale(0.65625)"><path fill="#FFFFFF" fill-rule="evenodd" d="M151.90 439.46L151.90 214.01L316.76 118.83L394.86 163.92L590.10 51.20L754.95 146.38L754.95 236.56L950.19 349.28L950.19 539.64L872.10 584.73L872.10 810.17L707.24 905.35L629.14 860.26L434.23 972.80L269.05 877.81L269.05 787.63L73.81 674.91L73.81 484.54ZM503.39 842.63L503.39 797.54L442.52 832.68L442.52 948.06L611.92 850.26L551.04 815.12ZM620.53 584.70L590.08 567.13L403.47 674.87L403.47 835.34L620.53 710.02ZM854.82 800.20L854.82 459.38L715.85 539.61L715.85 880.43ZM269.10 462.03L269.10 391.74L99.70 489.55L394.86 659.96L572.87 557.18L512.00 522.04L394.86 589.67L221.44 489.55ZM872.04 564.81L932.91 529.66L932.91 369.20L841.61 421.92L872.04 439.49ZM846.21 444.46L629.13 319.15L520.61 381.80L520.61 416.94L707.24 524.69ZM737.67 166.30L442.52 336.71L442.52 542.26L503.39 507.12L503.39 371.85L676.80 271.73L676.80 326.77L737.67 361.91ZM924.30 354.28L754.90 256.48L754.90 326.77L802.56 354.28L763.51 376.83L824.38 411.97ZM269.10 236.59L377.63 173.93L316.75 138.79L177.79 219.02L269.10 271.73ZM433.90 321.79L729.06 151.38L590.08 71.16L294.94 241.56Z"/></g>
 </svg>
