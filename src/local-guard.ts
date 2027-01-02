@@ -90,15 +90,76 @@ function v4FromHex(hi: number, lo: number): string {
 }
 
 /**
- * fe80::/10 (RFC 4291). Link-local is fe80:: through febf::, not only the
- * fe80:: prefix. The first hextet carries those 10 bits, so fe81::1 is
- * link-local while fe8::1 (hextet 0x0fe8) is not.
+ * Parse a lowercase IPv6 literal (with optional `%zone` suffix and optional
+ * trailing dotted-quad IPv4) into its eight 16-bit hextets, or null if the
+ * input is not a valid IPv6 address.
  */
-function isIpv6LinkLocal(address: string): boolean {
-  const first = address.split(":")[0];
-  if (!/^[0-9a-f]{1,4}$/.test(first)) return false;
-  const value = parseInt(first, 16);
-  return value >= 0xfe80 && value <= 0xfebf;
+function parseIpv6Hextets(address: string): number[] | null {
+  const zoneIdx = address.indexOf("%");
+  const ip = zoneIdx === -1 ? address : address.slice(0, zoneIdx);
+  if (!ip) return null;
+
+  const [leftRaw, rightRaw, extra] = ip.split("::");
+  if (extra !== undefined) return null;
+
+  const expandGroups = (raw: string, allowIpv4Tail: boolean): number[] | null => {
+    if (!raw) return [];
+    const parts = raw.split(":");
+    const out: number[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (allowIpv4Tail && i === parts.length - 1 && part.includes(".")) {
+        const m = part.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+        if (!m) return null;
+        const octets = m.slice(1).map(Number);
+        if (octets.some((o) => o > 255)) return null;
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+        out.push(parseInt(part, 16));
+      }
+    }
+    return out;
+  };
+
+  if (rightRaw === undefined) {
+    const groups = expandGroups(leftRaw, true);
+    return groups && groups.length === 8 ? groups : null;
+  }
+
+  const left = expandGroups(leftRaw, false);
+  const right = expandGroups(rightRaw, true);
+  if (!left || !right) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isBlockedIpv6(hextets: number[]): boolean {
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets;
+  const prefix96Zero = h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0;
+  // Loopback (::1/128) and unspecified (::/128).
+  if (prefix96Zero && h6 === 0 && (h7 === 0 || h7 === 1)) return true;
+  // Link-local (fe80::/10: fe80..febf) and unique local (fc00::/7: fc00..fdff).
+  // Checking the full first hextet avoids matching short public prefixes like fe8::1 or fc::1.
+  if ((h0 >= 0xfe80 && h0 <= 0xfebf) || (h0 >= 0xfc00 && h0 <= 0xfdff)) return true;
+  // 6to4 (2002:WWXX:YYZZ::/16) embeds W.X.Y.Z.
+  if (h0 === 0x2002) return isBlockedSsrfHost(v4FromHex(h1, h2));
+  // NAT64 well-known prefix (64:ff9b::/96, RFC 6052).
+  if (h0 === 0x0064 && h1 === 0xff9b && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) {
+    return isBlockedSsrfHost(v4FromHex(h6, h7));
+  }
+  // IPv4-mapped (::ffff:0:0/96).
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) {
+    return isBlockedSsrfHost(v4FromHex(h6, h7));
+  }
+  // IPv4-translated (::ffff:0:0:0/96, RFC 2765).
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0xffff && h5 === 0) {
+    return isBlockedSsrfHost(v4FromHex(h6, h7));
+  }
+  // IPv4-compatible (::/96, RFC 4291 §2.5.5.1).
+  if (prefix96Zero) return isBlockedSsrfHost(v4FromHex(h6, h7));
+  return false;
 }
 
 /**
@@ -115,38 +176,8 @@ export function isBlockedSsrfHost(hostname: string): boolean {
   if (METADATA_HOSTS.has(h)) return true;
 
   if (h.includes(":")) {
-    if (h === "::1" || h === "::") return true;
-    if (isIpv6LinkLocal(h) || h.startsWith("fc") || h.startsWith("fd")) return true;
-    // 6to4: 2002:WWXX:YYZZ::/16 embeds W.X.Y.Z.
-    const sixToFour = h.match(/^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4}):/);
-    if (sixToFour) {
-      return isBlockedSsrfHost(v4FromHex(parseInt(sixToFour[1], 16), parseInt(sixToFour[2], 16)));
-    }
-    // NAT64 (64:ff9b::/96), IPv4-translated (::ffff:0:0/96 / RFC 2765/6052), and IPv4-mapped (::ffff:a.b.c.d).
-    const embedded = h.match(/^64:ff9b::(.+)$/) ?? h.match(/::ffff:(.+)$/);
-    if (embedded) {
-      // Strip the translated prefix's extra `0:` only when an IPv4 still follows it
-      // (dotted, or two hextets). A two-hextet tail that starts with `0:` is
-      // IPv4-mapped 0.0.x.y — `::ffff:0:1` is how WHATWG URL writes
-      // `[::ffff:0.0.0.1]` — and must keep its first hextet.
-      const rawTail = embedded[1];
-      const tail =
-        rawTail.startsWith("0:") && (rawTail.includes(".") || rawTail.split(":").length > 2)
-          ? rawTail.slice(2)
-          : rawTail;
-      if (tail.includes(".")) return isBlockedSsrfHost(tail);
-      const seg = tail.split(":");
-      if (seg.length === 2)
-        return isBlockedSsrfHost(v4FromHex(parseInt(seg[0], 16), parseInt(seg[1], 16)));
-    }
-    // IPv4-compatible (::a.b.c.d / RFC 4291 §2.5.5.1) and hex ::WWXX:YYZZ.
-    const compat = h.match(/^::(?:0:)?(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
-    if (compat) return isBlockedSsrfHost(compat[1]);
-    const compatHex = h.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-    if (compatHex) {
-      return isBlockedSsrfHost(v4FromHex(parseInt(compatHex[1], 16), parseInt(compatHex[2], 16)));
-    }
-    return false;
+    const hextets = parseIpv6Hextets(h);
+    return hextets ? isBlockedIpv6(hextets) : false;
   }
 
   const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
@@ -182,7 +213,8 @@ export async function resolvePublicAddresses(
   resolve: SsrfResolver = systemResolver,
 ): Promise<LookupAddress[]> {
   const h = hostname.replace(/^\[/, "").replace(/\]$/, "");
-  const family = isIP(h);
+  const ipCandidate = h.includes(":") ? h.split("%")[0] : h;
+  const family = isIP(ipCandidate);
   const addrs = family ? [{ address: h, family }] : await resolve(h);
   if (addrs.length === 0) throw new Error(`could not resolve ${hostname}`);
   const blocked = addrs.find((a) => isBlockedSsrfHost(a.address));

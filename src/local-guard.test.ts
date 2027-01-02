@@ -86,6 +86,35 @@ describe("isBlockedSsrfHost", () => {
     }
   });
 
+  it("blocks expanded, zero-padded, and zone-scoped IPv6 loopback/private/embedded forms", () => {
+    for (const h of [
+      "::1%lo0",
+      "[::1%lo0]",
+      "::1%25lo0",
+      "0:0:0:0:0:0:0:1",
+      "[0:0:0:0:0:0:0:1]",
+      "0000:0000:0000:0000:0000:0000:0000:0001",
+      "0:0:0:0:0:0:0:0",
+      "::0",
+      "fe80::1%eth0",
+      "[fe80::1%25eth0]",
+      "0:0:0:0:0:ffff:127.0.0.1",
+      "[0:0:0:0:0:ffff:127.0.0.1]",
+      "0:0:0:0:0:ffff:7f00:1",
+      "0:0:0:0:0:ffff:a9fe:a9fe",
+      "0:0:0:0:ffff:0:127.0.0.1",
+      "0:0:0:0:ffff:0:a9fe:a9fe",
+      "0064:ff9b:0:0:0:0:7f00:1",
+      "0064:ff9b:0:0:0:0:169.254.169.254",
+      "0:0:0:0:0:0:127.0.0.1",
+      "2002::1",
+      "fc00::1",
+      "fdff::1",
+    ]) {
+      expect(isBlockedSsrfHost(h), h).toBe(true);
+    }
+  });
+
   it("allows public hosts", () => {
     for (const h of [
       "example.com",
@@ -95,10 +124,14 @@ describe("isBlockedSsrfHost", () => {
       "fe7f::1",
       "fe8::1",
       "fec0::1",
+      "fc::1",
+      "fd0::1",
+      "fd1::1",
       "2001:4860:4860::8888",
       "::ffff:0:8.8.8.8",
       "::ffff:0:808:808",
       "::808:808",
+      "0:0:0:0:0:ffff:8.8.8.8",
     ]) {
       expect(isBlockedSsrfHost(h), h).toBe(false);
     }
@@ -176,6 +209,31 @@ describe("resolvePublicAddresses", () => {
     await expect(resolvePublicAddresses("[fe81::1]", resolve)).rejects.toThrow(
       /private\/loopback\/metadata/,
     );
+  });
+
+  it("refuses expanded and zone-scoped IPv6 loopback/metadata literals and DNS results", async () => {
+    const noDns = async () => {
+      throw new Error("resolver called");
+    };
+    for (const literal of [
+      "[0:0:0:0:0:0:0:1]",
+      "[0:0:0:0:0:ffff:127.0.0.1]",
+      "[0:0:0:0:0:ffff:a9fe:a9fe]",
+      "[::1%lo0]",
+    ]) {
+      await expect(resolvePublicAddresses(literal, noDns), literal).rejects.toThrow(
+        /private\/loopback\/metadata/,
+      );
+    }
+    const resolve = dnsOf({
+      "expanded.example": ["0:0:0:0:0:ffff:169.254.169.254"],
+      "scoped.example": ["::1%lo0"],
+    });
+    for (const host of ["expanded.example", "scoped.example"]) {
+      await expect(resolvePublicAddresses(host, resolve), host).rejects.toThrow(
+        /private\/loopback\/metadata/,
+      );
+    }
   });
 
   it("refuses a name that resolves to nothing", async () => {
