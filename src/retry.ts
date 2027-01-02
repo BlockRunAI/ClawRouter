@@ -121,8 +121,10 @@ export async function fetchWithRetry(
 
       // Only retry if we have attempts left
       if (attempt < cfg.maxRetries) {
-        // Release the discarded response body so sockets are not leaked on retry.
-        await response.body?.cancel().catch(() => {});
+        // Release the discarded response body without blocking retries or caller
+        // abort handling (an unread clone can leave cancel() pending).
+        void response.body?.cancel().catch(() => {});
+        lastResponse = undefined;
 
         const fallbackDelay = cfg.baseDelayMs * Math.pow(2, attempt);
         const retryAfter = response.headers.get("retry-after");

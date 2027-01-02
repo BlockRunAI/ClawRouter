@@ -129,4 +129,44 @@ describe("fetchWithRetry abort and cleanup behavior", () => {
     expect(res.status).toBe(200);
     expect(Date.now() - start).toBeGreaterThanOrEqual(150);
   });
+
+  it("throws the network error instead of returning a canceled retryable response", async () => {
+    const networkErr = new Error("socket hang up");
+    const mockFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+      .mockRejectedValueOnce(networkErr);
+
+    await expect(
+      fetchWithRetry(mockFetch, "https://example.com/api", undefined, {
+        maxRetries: 1,
+        baseDelayMs: 1,
+      }),
+    ).rejects.toBe(networkErr);
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not block retry abort handling on an unread response clone during cleanup", async () => {
+    const controller = new AbortController();
+    const response = new Response("unavailable", { status: 503 });
+    const retainedClone = response.clone();
+    const mockFetch = vi.fn(async () => response);
+
+    const start = Date.now();
+    const promise = fetchWithRetry(
+      mockFetch,
+      "https://example.com/api",
+      { signal: controller.signal },
+      { maxRetries: 1, baseDelayMs: 5000 },
+    );
+
+    setTimeout(() => controller.abort(), 30);
+
+    await expect(promise).rejects.toMatchObject({ name: "AbortError" });
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    await retainedClone.body?.cancel();
+  });
 });
