@@ -22,9 +22,51 @@ export const DEFAULT_RETRY_CONFIG: RetryConfig = {
   retryableCodes: [429, 502, 503, 504],
 };
 
-/** Sleep for a given number of milliseconds */
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function createAbortError(signal?: AbortSignal | null): Error {
+  const reason: unknown = signal?.reason;
+  if (reason instanceof Error) return reason;
+  const err = new Error(typeof reason === "string" ? reason : "The operation was aborted.");
+  err.name = "AbortError";
+  return err;
+}
+
+function isAbortError(err: unknown, signal?: AbortSignal | null): boolean {
+  if (signal?.aborted) return true;
+  return err instanceof Error && err.name === "AbortError";
+}
+
+function parseRetryAfterMs(retryAfter: string, fallbackMs: number): number {
+  const trimmed = retryAfter.trim();
+  if (/^-?\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return seconds > 0 ? seconds * 1000 : 0;
+  }
+  const targetMs = Date.parse(trimmed);
+  if (!Number.isNaN(targetMs)) {
+    return Math.max(0, targetMs - Date.now());
+  }
+  return fallbackMs;
+}
+
+/** Sleep for a given number of milliseconds, aborting early if signal fires. */
+function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
+  if (!signal) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  if (signal.aborted) {
+    return Promise.reject(createAbortError(signal));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError(signal));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /**
@@ -56,11 +98,16 @@ export async function fetchWithRetry(
     ...DEFAULT_RETRY_CONFIG,
     ...config,
   };
+  const signal = init?.signal;
 
   let lastError: Error | undefined;
   let lastResponse: Response | undefined;
 
   for (let attempt = 0; attempt <= cfg.maxRetries; attempt++) {
+    if (signal?.aborted) {
+      throw createAbortError(signal);
+    }
+
     try {
       const response = await fetchFn(url, init);
 
@@ -72,29 +119,29 @@ export async function fetchWithRetry(
       // Retryable status — save response and maybe retry
       lastResponse = response;
 
-      // Check for Retry-After header (common with 429)
-      const retryAfter = response.headers.get("retry-after");
-      let delay: number;
-
-      if (retryAfter) {
-        // Retry-After can be seconds or HTTP-date
-        const seconds = parseInt(retryAfter, 10);
-        delay = isNaN(seconds) ? cfg.baseDelayMs * Math.pow(2, attempt) : seconds * 1000;
-      } else {
-        delay = cfg.baseDelayMs * Math.pow(2, attempt);
-      }
-
       // Only retry if we have attempts left
       if (attempt < cfg.maxRetries) {
-        await sleep(delay);
+        // Release the discarded response body so sockets are not leaked on retry.
+        await response.body?.cancel().catch(() => {});
+
+        const fallbackDelay = cfg.baseDelayMs * Math.pow(2, attempt);
+        const retryAfter = response.headers.get("retry-after");
+        const delay = retryAfter ? parseRetryAfterMs(retryAfter, fallbackDelay) : fallbackDelay;
+
+        await sleep(delay, signal);
       }
     } catch (err) {
+      // Never retry caller-initiated aborts.
+      if (isAbortError(err, signal)) {
+        throw err instanceof Error ? err : createAbortError(signal);
+      }
+
       lastError = err instanceof Error ? err : new Error(String(err));
 
       // Network errors are retryable
       if (attempt < cfg.maxRetries) {
         const delay = cfg.baseDelayMs * Math.pow(2, attempt);
-        await sleep(delay);
+        await sleep(delay, signal);
       }
     }
   }
